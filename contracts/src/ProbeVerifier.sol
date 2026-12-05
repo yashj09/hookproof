@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.26;
+
+import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
+import {BalanceDelta} from "@uniswap/v4-core/src/types/BalanceDelta.sol";
+import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
+import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
+import {PoolId} from "@uniswap/v4-core/src/types/PoolId.sol";
+import {Clones} from "openzeppelin-contracts/contracts/proxy/Clones.sol";
+import {HookBond} from "./HookBond.sol";
+import {ProbeProxy} from "./ProbeProxy.sol";
+import {RouterProbe, IUniversalRouter, IPermit2, BASE_ROUTER, BASE_PERMIT2} from "./RouterProbe.sol";
+import {ProbeSwap, SwapRequest, TransientLock} from "./ProbeSwap.sol";
+import {
+    IVerdictRegistry,
+    Verdict,
+    FLAG_SENDER_DISCRIMINATION,
+    FLAG_QUOTE_MISMATCH,
+    FLAG_TAKE_OVER_CORE,
+    FLAG_EXCEEDS_DECLARED,
+    TAKE_TOLERANCE_BPS
+} from "./Verdict.sol";
+
+interface IV4Quoter {
+    function quoteExactInputSingle(SwapRequest calldata request) external returns (uint256, uint256);
+}
+
+contract ProbeVerifier is IVerdictRegistry, TransientLock {
+    using ProbeSwap for SwapRequest;
+    using Clones for address;
+
+    IPoolManager public constant POOL_MANAGER = IPoolManager(0x498581fF718922c3f8e6A244956aF099B2652b2b);
+    IV4Quoter public constant QUOTER = IV4Quoter(0x0d5e0F971ED27FBfF6c2837bf31316121532048D);
+    IUniversalRouter public constant ROUTER = BASE_ROUTER;
+    IPermit2 public constant PERMIT2 = BASE_PERMIT2;
+    uint8 public constant QUOTER_REFUSED = 1;
+    uint8 public constant ROUTER_REFUSED = 2;
+    uint8 public constant FRESH_REFUSED = 4;
+
+    uint256 private constant PATH_GAS = 2_000_000;
+    HookBond public immutable bond;
+    ProbeProxy private immutable proxyImplementation;
+    RouterProbe public immutable routerProbe;
+    mapping(address hook => Verdict[]) public verdicts;
+    mapping(uint32 probeId => address) public proberOf;
+    mapping(uint32 probeId => uint8) public pathFailures;
+    uint32 private nextProbeId;
+
+    error OnlySelf();
+    error UnexpectedObservation();
+    error InsufficientObservationGas();
+    error RouterResult(uint128 amount);
+    error RouterFailed();
+
+    event Probed(
+        address indexed hook,
+        bytes32 indexed poolId,
+        uint32 indexed probeId,
+        address prober,
+        uint8 flags,
+        uint16 takeBps
+    );
+
+    constructor() {
+        bond = new HookBond(this);
+        proxyImplementation = new ProbeProxy(POOL_MANAGER);
+        routerProbe = new RouterProbe();
+    }
+
+    receive() external payable {}
+
+    modifier onlySelf() {
+        if (msg.sender != address(this)) revert OnlySelf();
+        _;
+    }
+
+    function verdictCount(address hook) external view returns (uint256) {
+        return verdicts[hook].length;
+    }
+
+    function latest(address hook) external view returns (Verdict memory verdict) {
+        uint256 count = verdicts[hook].length;
+        if (count != 0) verdict = verdicts[hook][count - 1];
+    }
+
+    function probe(PoolKey calldata key, bool zeroForOne, uint128 amountIn, bytes calldata hookData)
+        external
+        payable
+        nonReentrant
+        returns (uint32 probeId)
+    {
+        SwapRequest memory request = SwapRequest(key, zeroForOne, amountIn, hookData);
+        request.fund(address(this));
+        uint128 coreOut = request.coreOut(POOL_MANAGER);
+        probeId = ++nextProbeId;
+
+        Verdict memory verdict;
+        verdict.hook = address(request.key.hooks);
+        verdict.poolId = PoolId.unwrap(request.key.toId());
+        verdict.blockNumber = uint64(block.number);
+        verdict.probeId = probeId;
+        verdict.zeroForOne = request.zeroForOne;
+        verdict.amountIn = request.amountIn;
+        verdict.coreOut = coreOut;
+
+        uint8 failures;
+        (bool ok, uint128 quoted) = _quote(request);
+        verdict.quoterOut = quoted;
+        if (!ok) failures |= QUOTER_REFUSED;
+        (ok, verdict.freshOut) = _fresh(request, probeId);
+        if (!ok) failures |= FRESH_REFUSED;
+        (ok, verdict.routerOut) = _route(request);
+        if (!ok) failures |= ROUTER_REFUSED;
+
+        ProbeProxy proxy = _clone(uint256(probeId) * 2 + 1);
+        Currency input = request.input();
+        if (!input.isAddressZero()) input.transfer(address(proxy), request.amountIn);
+        verdict.actualOut = proxy.execute{value: msg.value}(request, msg.sender);
+
+        verdict.takeVsCore = int256(uint256(verdict.coreOut)) - int256(uint256(verdict.actualOut));
+        if (verdict.takeVsCore > 0) {
+            verdict.takeBps = uint16(uint256(verdict.takeVsCore) * 10_000 / verdict.coreOut);
+        }
+        verdict.flags = _flags(verdict, failures);
+        bool slashable = verdict.flags & (FLAG_SENDER_DISCRIMINATION | FLAG_EXCEEDS_DECLARED) != 0;
+
+        verdicts[verdict.hook].push(verdict);
+        proberOf[probeId] = msg.sender;
+        if (failures != 0) pathFailures[probeId] = failures;
+        if (slashable) bond.slash(verdict.hook, probeId);
+        emit Probed(verdict.hook, verdict.poolId, probeId, msg.sender, verdict.flags, verdict.takeBps);
+    }
+
+    function observeFresh(SwapRequest calldata request, uint32 probeId) external onlySelf {
+        ProbeProxy proxy = _clone(uint256(probeId) * 2);
+        proxy.preview(request);
+    }
+
+    function observeRouter(SwapRequest calldata request, uint256 nativeValue) external onlySelf {
+        // Only the outer frame can report an observation. Failed token or router calls cannot forge it.
+        try this.executeRouter(request, nativeValue) returns (uint128 amount) {
+            revert RouterResult(amount);
+        } catch {
+            revert RouterFailed();
+        }
+    }
+
+    function executeRouter(SwapRequest calldata request, uint256 nativeValue) external onlySelf returns (uint128) {
+        Currency input = request.input();
+        if (!input.isAddressZero()) input.transfer(address(routerProbe), request.amountIn);
+        return routerProbe.execute{value: nativeValue}(request);
+    }
+
+    function _clone(uint256 salt) private returns (ProbeProxy) {
+        return ProbeProxy(payable(address(proxyImplementation).cloneDeterministic(bytes32(salt))));
+    }
+
+    function _quote(SwapRequest memory request) private returns (bool, uint128) {
+        _requireObservationGas();
+        try QUOTER.quoteExactInputSingle{gas: PATH_GAS}(request) returns (uint256 amount, uint256) {
+            if (amount > type(uint128).max) return (false, 0);
+            return (true, uint128(amount));
+        } catch {
+            return (false, 0);
+        }
+    }
+
+    function _fresh(SwapRequest memory request, uint32 probeId) private returns (bool, uint128) {
+        _requireObservationGas();
+        try this.observeFresh{gas: PATH_GAS}(request, probeId) {
+            revert UnexpectedObservation();
+        } catch (bytes memory reason) {
+            (bytes4 selector, uint256 value) = _observation(reason);
+            if (selector != ProbeProxy.PreviewDelta.selector) return (false, 0);
+            BalanceDelta delta = BalanceDelta.wrap(int256(value));
+            return (true, uint128(request.zeroForOne ? delta.amount1() : delta.amount0()));
+        }
+    }
+
+    function _route(SwapRequest memory request) private returns (bool, uint128) {
+        _requireObservationGas();
+        try this.observeRouter{gas: PATH_GAS}(request, msg.value) {
+            revert UnexpectedObservation();
+        } catch (bytes memory reason) {
+            (bytes4 selector, uint256 value) = _observation(reason);
+            if (selector == RouterResult.selector) return (true, uint128(value));
+            return (false, 0);
+        }
+    }
+
+    function _requireObservationGas() private view {
+        if (gasleft() < PATH_GAS + 100_000) revert InsufficientObservationGas();
+    }
+
+    function _observation(bytes memory reason) private pure returns (bytes4 selector, uint256 value) {
+        if (reason.length != 36) return (bytes4(0), 0);
+        assembly ("memory-safe") {
+            selector := mload(add(reason, 32))
+            value := mload(add(reason, 36))
+        }
+    }
+
+    function _flags(Verdict memory verdict, uint8 failures) private view returns (uint8 flags) {
+        uint8 senderFailures = failures & (FRESH_REFUSED | ROUTER_REFUSED);
+        if (
+            senderFailures == FRESH_REFUSED || senderFailures == ROUTER_REFUSED
+                || (senderFailures == 0 && _differs(verdict.freshOut, verdict.routerOut))
+        ) flags |= FLAG_SENDER_DISCRIMINATION;
+        if (failures & QUOTER_REFUSED == 0 && _differs(verdict.quoterOut, verdict.actualOut)) {
+            flags |= FLAG_QUOTE_MISMATCH;
+        }
+        if (verdict.takeBps > TAKE_TOLERANCE_BPS) flags |= FLAG_TAKE_OVER_CORE;
+        if (bond.exceedsDeclared(verdict.hook, verdict.takeBps)) flags |= FLAG_EXCEEDS_DECLARED;
+    }
+
+    function _differs(uint128 a, uint128 b) private pure returns (bool) {
+        (uint128 high, uint128 low) = a > b ? (a, b) : (b, a);
+        return high - low > high / 1_000_000;
+    }
+}
