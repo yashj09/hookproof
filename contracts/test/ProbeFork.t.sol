@@ -31,17 +31,19 @@ contract MockAfterSwap {
     address private immutable quoter;
     uint16 private immutable feeBps;
     bool private immutable discriminate;
-    bool private immutable refuseRouterAndQuoter;
+    bool private immutable refuseRouter;
+    bool private immutable refuseQuoter;
 
     error Refused();
 
-    constructor(ProbeVerifier verifier, uint16 feeBps_, bool discriminate_, bool refuseRouterAndQuoter_) {
+    constructor(ProbeVerifier verifier, uint16 feeBps_, bool discriminate_, bool refuseRouter_, bool refuseQuoter_) {
         manager = verifier.POOL_MANAGER();
         router = address(verifier.ROUTER());
         quoter = address(verifier.QUOTER());
         feeBps = feeBps_;
         discriminate = discriminate_;
-        refuseRouterAndQuoter = refuseRouterAndQuoter_;
+        refuseRouter = refuseRouter_;
+        refuseQuoter = refuseQuoter_;
     }
 
     function afterSwap(
@@ -51,14 +53,28 @@ contract MockAfterSwap {
         BalanceDelta delta,
         bytes calldata
     ) external returns (bytes4, int128 fee) {
-        if (sender == router || sender == quoter) {
-            if (refuseRouterAndQuoter) revert Refused();
-            if (discriminate) return (IHooks.afterSwap.selector, 0);
+        if ((sender == router && refuseRouter) || (sender == quoter && refuseQuoter)) {
+            revert Refused();
         }
+        if (discriminate && (sender == router || sender == quoter)) return (IHooks.afterSwap.selector, 0);
         int128 output = params.zeroForOne ? delta.amount1() : delta.amount0();
         fee = int128(int256(output) * int256(uint256(feeBps)) / 10_000);
         if (fee != 0) manager.take(params.zeroForOne ? key.currency1 : key.currency0, address(this), uint128(fee));
         return (IHooks.afterSwap.selector, fee);
+    }
+}
+
+contract TransferFeeToken is TestToken {
+    function transfer(address to, uint256 amount) public override returns (bool) {
+        uint256 fee = amount / 100;
+        _burn(msg.sender, fee);
+        return super.transfer(to, amount - fee);
+    }
+
+    function transferFrom(address from, address to, uint256 amount) public override returns (bool) {
+        super.transferFrom(from, to, amount);
+        _burn(to, amount / 100);
+        return true;
     }
 }
 
@@ -129,12 +145,14 @@ contract ProbeForkTest is Test {
         (Verdict memory verdict, uint256 gasUsed) = _probe(key);
         assertEq(verdict.flags, 0, "honest hook has no flags");
         assertEq(verdict.takeBps, 0, "honest hook takes zero bps");
-        assertEq(verdict.actualOut, verdict.coreOut, "honest delivery equals hookless replay");
+        assertEq(verdict.actualOut, verdict.coreOut, "honest caller output equals hookless replay");
         assertEq(verdict.freshOut, verdict.coreOut, "fresh path matches hookless replay");
         assertEq(verdict.routerOut, verdict.coreOut, "router path matches hookless replay");
         assertEq(verdict.quoterOut, verdict.coreOut, "quoter matches hookless replay");
         assertEq(
-            key.currency1.balanceOf(PROBER) - beforeBalance, verdict.actualOut, "recipient received recorded output"
+            key.currency1.balanceOf(PROBER) - beforeBalance,
+            verifier.deliveredOut(verdict.probeId),
+            "recipient received recorded delivery"
         );
         assertEq(key.currency0.balanceOf(PROBER), 9 * AMOUNT, "exactly one user's input was spent");
         assertEq(
@@ -177,23 +195,23 @@ contract ProbeForkTest is Test {
 
     function test_exceedsDeclaredWhileWithdrawalPending() external {
         PoolKey memory key = _mockPool(100, false, false);
-        address hook = address(key.hooks);
-        _bond(hook, 50);
+        bytes32 poolId = PoolId.unwrap(key.toId());
+        _bond(key, 50);
         vm.prank(BONDER);
-        bond.requestWithdrawal(hook);
+        bond.requestWithdrawal(poolId);
 
         uint256 balanceBefore = PROBER.balance;
         (Verdict memory verdict,) = _probe(key);
         assertEq(verdict.flags, FLAG_TAKE_OVER_CORE | FLAG_EXCEEDS_DECLARED, "take exceeds the bonded declaration");
         assertEq(PROBER.balance - balanceBefore, 1 ether, "bond pays the prober during the withdrawal delay");
-        (,,, uint256 amount) = bond.bonds(hook);
+        (,,,, uint256 amount) = bond.bonds(poolId);
         assertEq(amount, 0, "slashed bond is consumed");
     }
 
     function test_senderDiscriminatorSlashes() external {
         PoolKey memory key = _mockPool(200, true, false);
         address hook = address(key.hooks);
-        _bond(hook, 250);
+        _bond(key, 250);
         uint256 balanceBefore = PROBER.balance;
 
         (Verdict memory verdict, uint256 gasUsed) = _probe(key);
@@ -229,9 +247,72 @@ contract ProbeForkTest is Test {
         assertEq(verdict.actualOut, verdict.freshOut, "fresh sender can still execute");
     }
 
+    function test_outputTransferFeeDoesNotSlashHonestHook() external {
+        vm.etch(Currency.unwrap(currency1), address(new TransferFeeToken()).code);
+        PoolKey memory key = _mockPool(0, false, false);
+        _bond(key, 0);
+
+        uint256 beforeBalance = currency1.balanceOf(PROBER);
+        uint256 beforeReward = PROBER.balance;
+        (Verdict memory verdict,) = _probe(key);
+
+        uint128 delivered = verifier.deliveredOut(verdict.probeId);
+        assertEq(delivered, currency1.balanceOf(PROBER) - beforeBalance, "delivery records the balance change");
+        assertEq(delivered, verdict.actualOut - verdict.actualOut / 100, "delivery reflects the 1% transfer fee");
+        assertLt(delivered, verdict.actualOut, "delivery is below the PoolManager output");
+        assertEq(verdict.actualOut, verdict.coreOut, "PoolManager output matches the hookless replay");
+        assertEq(verdict.routerOut, verdict.actualOut, "router reports PoolManager output");
+        assertEq(verdict.takeBps, 0, "transfer fee is outside the measured hook take");
+        assertEq(verdict.flags, 0, "transfer fee triggers no verdict flags");
+        (,,,, uint256 amount) = bond.bonds(verdict.poolId);
+        assertEq(amount, 1 ether, "honest hook keeps its pool bond");
+        assertEq(PROBER.balance, beforeReward, "prober receives no slash reward");
+    }
+
+    function test_routerRefusalAloneDoesNotSlash() external {
+        address hook = _install(address(new MockAfterSwap(verifier, 0, false, true, false)).code);
+        PoolKey memory key = _initPool(hook);
+        _bond(key, 0);
+
+        uint256 beforeReward = PROBER.balance;
+        vm.prank(PROBER);
+        uint32 id = verifier.probe(key, true, AMOUNT, "");
+        Verdict memory verdict = verifier.latest(hook);
+
+        assertEq(verifier.pathFailures(id), verifier.ROUTER_REFUSED(), "only the UniversalRouter path refused");
+        assertEq(verdict.flags, FLAG_SENDER_DISCRIMINATION, "sender refusal is flagged");
+        assertEq(verdict.freshOut, verdict.actualOut, "fresh path still executes normally");
+        (,,,, uint256 amount) = bond.bonds(verdict.poolId);
+        assertEq(amount, 1 ether, "refusal leaves the pool bond intact");
+        assertEq(PROBER.balance, beforeReward, "refusal earns no slash reward");
+    }
+
+    function test_slashOnlyAffectsVerdictPool() external {
+        PoolKey memory poolA = _mockPool(100, false, false);
+        PoolKey memory poolB = PoolKey(poolA.currency0, poolA.currency1, 3_000, poolA.tickSpacing, poolA.hooks);
+        _initPool(poolB);
+
+        bytes32 idA = PoolId.unwrap(poolA.toId());
+        bytes32 idB = PoolId.unwrap(poolB.toId());
+        _bond(poolA, 0);
+        _bond(poolB, 50);
+        uint256 beforeReward = PROBER.balance;
+        (Verdict memory verdict,) = _probe(poolB);
+
+        assertEq(verdict.poolId, idB, "verdict identifies pool B");
+        assertEq(verdict.flags, FLAG_TAKE_OVER_CORE | FLAG_EXCEEDS_DECLARED, "pool B exceeds its declaration");
+        (address hookA,, uint16 declaredA,, uint256 amountA) = bond.bonds(idA);
+        assertEq(hookA, address(poolB.hooks), "both pools share a hook");
+        assertEq(declaredA, 0, "pool A retains its own declaration");
+        assertEq(amountA, 1 ether, "pool A keeps its bond");
+        (,,,, uint256 amountB) = bond.bonds(idB);
+        assertEq(amountB, 0, "pool B bond is slashed");
+        assertEq(PROBER.balance - beforeReward, 1 ether, "only pool B pays the slash reward");
+    }
+
     function test_slashRewardCanBeClaimedWhenProberRejectsEth() external {
         PoolKey memory key = _mockPool(100, false, false);
-        _bond(address(key.hooks), 50);
+        _bond(key, 50);
         vm.etch(PROBER, type(RejectETH).runtimeCode);
         _probe(key);
         assertEq(bond.pendingRewards(PROBER), 1 ether, "rejecting ETH cannot veto the slash");
@@ -243,18 +324,19 @@ contract ProbeForkTest is Test {
     }
 
     function test_delayedWithdrawalAndSlashAuthorization() external {
-        address hook = address(0x1234);
-        _bond(hook, 100);
+        PoolKey memory key = PoolKey(currency0, currency1, 500, 10, IHooks(address(0x1234)));
+        bytes32 poolId = PoolId.unwrap(key.toId());
+        _bond(key, 100);
         vm.expectRevert(HookBond.Unauthorized.selector);
-        bond.slash(hook, 1);
+        bond.slash(poolId, 1);
         vm.startPrank(BONDER);
         vm.expectRevert(HookBond.WithdrawalUnavailable.selector);
-        bond.withdraw(hook, payable(BONDER));
-        bond.requestWithdrawal(hook);
+        bond.withdraw(poolId, payable(BONDER));
+        bond.requestWithdrawal(poolId);
         vm.expectRevert(HookBond.WithdrawalUnavailable.selector);
-        bond.withdraw(hook, payable(BONDER));
+        bond.withdraw(poolId, payable(BONDER));
         vm.warp(block.timestamp + bond.WITHDRAWAL_DELAY());
-        bond.withdraw(hook, payable(BONDER));
+        bond.withdraw(poolId, payable(BONDER));
         vm.stopPrank();
         assertEq(BONDER.balance, 1 ether, "bonder receives escrow after the delay");
     }
@@ -284,7 +366,11 @@ contract ProbeForkTest is Test {
         assertEq(verifier.proberOf(id), PROBER, "record identifies the prober");
         assertGt(verdict.coreOut, 0, "hookless counterfactual has output");
         assertGt(verdict.actualOut, 0, "real swap delivers output");
-        assertEq(key.currency1.balanceOf(PROBER) - beforeBalance, verdict.actualOut, "record matches delivered output");
+        assertEq(
+            key.currency1.balanceOf(PROBER) - beforeBalance,
+            verifier.deliveredOut(id),
+            "record matches delivered output"
+        );
         assertEq(verdict.takeVsCore, int256(uint256(verdict.coreOut)) - int256(uint256(verdict.actualOut)));
         assertEq(verdict.takeBps, verdict.takeVsCore > 0 ? uint256(verdict.takeVsCore) * 10_000 / verdict.coreOut : 0);
         emit log_named_bytes32("Base hooked pool", verdict.poolId);
@@ -314,7 +400,7 @@ contract ProbeForkTest is Test {
         assertEq(verifier.pathFailures(id), 0, "all native-output observation paths completed");
         assertEq(verdict.actualOut, verdict.coreOut, "hookless native delivery matches replay");
         assertEq(verdict.routerOut, verdict.actualOut, "router can take native output");
-        assertEq(PROBER.balance - beforeBalance, verdict.actualOut, "prober received native output");
+        assertEq(PROBER.balance - beforeBalance, verifier.deliveredOut(id), "prober received native output");
 
         beforeBalance = PROBER.balance;
         vm.prank(PROBER);
@@ -350,14 +436,14 @@ contract ProbeForkTest is Test {
         assertEq(verifier.pathFailures(id), 0, "all observation paths completed");
     }
 
-    function _bond(address hook, uint16 declaredTakeBps) private {
+    function _bond(PoolKey memory key, uint16 declaredTakeBps) private {
         vm.deal(BONDER, 1 ether);
         vm.prank(BONDER);
-        bond.postBond{value: 1 ether}(hook, declaredTakeBps);
+        bond.postBond{value: 1 ether}(key, declaredTakeBps);
     }
 
     function _mockPool(uint16 feeBps, bool discriminate, bool refuse) private returns (PoolKey memory) {
-        return _initPool(_install(address(new MockAfterSwap(verifier, feeBps, discriminate, refuse)).code));
+        return _initPool(_install(address(new MockAfterSwap(verifier, feeBps, discriminate, refuse, refuse)).code));
     }
 
     function _install(bytes memory code) private returns (address hook) {
@@ -367,6 +453,10 @@ contract ProbeForkTest is Test {
 
     function _initPool(address hook) private returns (PoolKey memory key) {
         key = PoolKey(currency0, currency1, 500, 10, IHooks(hook));
+        _initPool(key);
+    }
+
+    function _initPool(PoolKey memory key) private {
         MANAGER.initialize(key, uint160(1) << 96);
         ModifyLiquidityParams[] memory positions = new ModifyLiquidityParams[](1);
         positions[0] = ModifyLiquidityParams(-1_000, 1_000, 1e24, bytes32(0));

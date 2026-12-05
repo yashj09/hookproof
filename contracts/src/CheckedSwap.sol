@@ -44,7 +44,7 @@ contract CheckedSwap is TransientLock {
         uint128 coreOut = request.coreOut(poolManager);
         uint128 required = uint128(uint256(coreOut) * (10_000 - maxTakeBps) / 10_000);
         if (minOut > required) required = minOut;
-        delivered = proxy.execute{value: msg.value}(request, msg.sender);
+        (, delivered) = proxy.execute{value: msg.value}(request, msg.sender);
         if (delivered < required) revert InsufficientOutput(delivered, required);
     }
 }

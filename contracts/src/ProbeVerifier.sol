@@ -18,7 +18,11 @@ import {
     FLAG_QUOTE_MISMATCH,
     FLAG_TAKE_OVER_CORE,
     FLAG_EXCEEDS_DECLARED,
-    TAKE_TOLERANCE_BPS
+    TAKE_TOLERANCE_BPS,
+    ROUTER_PATH_REFUSED,
+    FRESH_PATH_REFUSED,
+    SENDER_PATH_FAILURES,
+    isSlashable
 } from "./Verdict.sol";
 
 interface IV4Quoter {
@@ -34,8 +38,8 @@ contract ProbeVerifier is IVerdictRegistry, TransientLock {
     IUniversalRouter public constant ROUTER = BASE_ROUTER;
     IPermit2 public constant PERMIT2 = BASE_PERMIT2;
     uint8 public constant QUOTER_REFUSED = 1;
-    uint8 public constant ROUTER_REFUSED = 2;
-    uint8 public constant FRESH_REFUSED = 4;
+    uint8 public constant ROUTER_REFUSED = ROUTER_PATH_REFUSED;
+    uint8 public constant FRESH_REFUSED = FRESH_PATH_REFUSED;
 
     uint256 private constant PATH_GAS = 2_000_000;
     HookBond public immutable bond;
@@ -44,6 +48,7 @@ contract ProbeVerifier is IVerdictRegistry, TransientLock {
     mapping(address hook => Verdict[]) public verdicts;
     mapping(uint32 probeId => address) public proberOf;
     mapping(uint32 probeId => uint8) public pathFailures;
+    mapping(uint32 probeId => uint128) public deliveredOut;
     uint32 private nextProbeId;
 
     error OnlySelf();
@@ -115,19 +120,18 @@ contract ProbeVerifier is IVerdictRegistry, TransientLock {
         ProbeProxy proxy = _clone(uint256(probeId) * 2 + 1);
         Currency input = request.input();
         if (!input.isAddressZero()) input.transfer(address(proxy), request.amountIn);
-        verdict.actualOut = proxy.execute{value: msg.value}(request, msg.sender);
+        (verdict.actualOut, deliveredOut[probeId]) = proxy.execute{value: msg.value}(request, msg.sender);
 
         verdict.takeVsCore = int256(uint256(verdict.coreOut)) - int256(uint256(verdict.actualOut));
         if (verdict.takeVsCore > 0) {
             verdict.takeBps = uint16(uint256(verdict.takeVsCore) * 10_000 / verdict.coreOut);
         }
         verdict.flags = _flags(verdict, failures);
-        bool slashable = verdict.flags & (FLAG_SENDER_DISCRIMINATION | FLAG_EXCEEDS_DECLARED) != 0;
 
         verdicts[verdict.hook].push(verdict);
         proberOf[probeId] = msg.sender;
         if (failures != 0) pathFailures[probeId] = failures;
-        if (slashable) bond.slash(verdict.hook, probeId);
+        if (isSlashable(verdict.flags, failures)) bond.slash(verdict.poolId, probeId);
         emit Probed(verdict.hook, verdict.poolId, probeId, msg.sender, verdict.flags, verdict.takeBps);
     }
 
@@ -201,7 +205,7 @@ contract ProbeVerifier is IVerdictRegistry, TransientLock {
     }
 
     function _flags(Verdict memory verdict, uint8 failures) private view returns (uint8 flags) {
-        uint8 senderFailures = failures & (FRESH_REFUSED | ROUTER_REFUSED);
+        uint8 senderFailures = failures & SENDER_PATH_FAILURES;
         if (
             senderFailures == FRESH_REFUSED || senderFailures == ROUTER_REFUSED
                 || (senderFailures == 0 && _differs(verdict.freshOut, verdict.routerOut))
@@ -210,7 +214,7 @@ contract ProbeVerifier is IVerdictRegistry, TransientLock {
             flags |= FLAG_QUOTE_MISMATCH;
         }
         if (verdict.takeBps > TAKE_TOLERANCE_BPS) flags |= FLAG_TAKE_OVER_CORE;
-        if (bond.exceedsDeclared(verdict.hook, verdict.takeBps)) flags |= FLAG_EXCEEDS_DECLARED;
+        if (bond.exceedsDeclared(verdict.poolId, verdict.takeBps)) flags |= FLAG_EXCEEDS_DECLARED;
     }
 
     function _differs(uint128 a, uint128 b) private pure returns (bool) {

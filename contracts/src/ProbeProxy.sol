@@ -39,12 +39,13 @@ contract ProbeProxy is IUnlockCallback {
         external
         payable
         onlyController
-        returns (uint128 delivered)
+        returns (uint128 actualOut, uint128 delivered)
     {
         Currency output = request.output();
         address receiver = output.isAddressZero() ? address(this) : recipient;
         uint256 beforeBalance = output.balanceOf(receiver);
-        uint128 spent = abi.decode(manager.unlock(abi.encode(request, receiver)), (uint128));
+        uint128 spent;
+        (spent, actualOut) = abi.decode(manager.unlock(abi.encode(request, receiver)), (uint128, uint128));
         delivered = (output.balanceOf(receiver) - beforeBalance).toUint128();
 
         // Native output reaches the recipient after the manager has locked again.
@@ -78,6 +79,6 @@ contract ProbeProxy is IUnlockCallback {
             }
         }
         if (outputDelta != 0) manager.take(request.output(), receiver, uint128(outputDelta));
-        return abi.encode(spent);
+        return abi.encode(spent, uint128(outputDelta));
     }
 }
