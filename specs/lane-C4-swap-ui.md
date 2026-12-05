@@ -1,0 +1,12 @@
+# Lane C4: "Swap with a take limit" (CheckedSwap UI)
+
+Folder: `web/`. Read specs/lane-common.md, specs/interfaces.md, contracts/src/CheckedSwap.sol (and its ABI in contracts/out, read-only), and the committed web code. Keep shadcn/ui registry components, light and dark.
+
+Build `/swap` (also linked from each pool row on `/hook/[address]` with the pool key in the query string):
+- Connect a browser wallet with **wagmi** using the injected connector only (no WalletConnect project id), on Base (8453). Clear states for no wallet, wrong network (offer a switch) and pending/confirmed/failed transactions with Basescan links.
+- Inputs: the pool (prefilled from the query: currency0, currency1, fee, tickSpacing, hooks), direction, amount in, and **max take** in bps (a slider plus number input, default 50 bps), plus an optional minimum output.
+- Live preview before signing, refreshed every few seconds: the CoreSim hookless output (server action or route calling `CoreSimLens.simulate` through the state-override path already in `lib/coresim.ts`), the V4Quoter quote when the quoter answers, and "the swap reverts if you receive less than X" computed exactly as CheckedSwap does (`coreOut * (10000 - maxTakeBps) / 10000`, and `minOut`). If the hook's latest verdict on the Base ProbeVerifier carries sender discrimination, say that CheckedSwap will refuse it, before the user signs.
+- Execution: ERC-20 approval to CheckedSwap when needed, then `CheckedSwap.swap(...)` with `value` for native ETH input. The CheckedSwap address comes from `NEXT_PUBLIC_CHECKED_SWAP_ADDRESS`; when unset, the page renders the preview and a disabled button that says the contract is not deployed yet.
+- Put the transaction-building logic in one module (`lib/checked-swap.ts`) so it can be tested without a browser.
+
+Prove it: `pnpm build` passes; a Node test drives `lib/checked-swap.ts` against a local **anvil fork of Base** where you deploy the contracts with `contracts/script/Deploy.s.sol` using forge flags `--root <repo>/contracts --out <repo>/web/.cache/forge-out --cache-path <repo>/web/.cache/forge-cache` and `FOUNDRY_BROADCAST=<repo>/web/.cache/broadcast` (never build inside contracts/ with default paths; another lane is building there), then executes one checked swap that succeeds and one that reverts because maxTakeBps is too low against a real hooked pool or a pool you set up on the fork. Add `web/.cache/` to `web/.gitignore`.
