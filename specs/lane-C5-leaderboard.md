@@ -1,0 +1,10 @@
+# Lane C5: leaderboard and findings from the agent feed
+
+Folder: `web/`. Read specs/lane-common.md, `agent/src/feed.ts` (the feed's TypeScript types are the source of truth), `agent/data/web-feed.json`, the "Answers" and "Hookless re-run" sections of `agent/data/spike-report.md`, and the committed web code. Keep shadcn/ui registry components, light and dark, and the measured wording rule (never "malicious").
+
+1. **Data.** Read `agent/data/web-feed.json` at build time (import it, or copy it into `web/data/` with a `pnpm sync-feed` script; the web app must build on Vercel with `web/` as root, so make sure the file ends up inside `web/`). Replace the old `web/data/hooked-pools.json` reader.
+2. **`/hooks` leaderboard.** One row per pool: pair, hook (link to `/hook/[address]`), routed swaps (UniversalRouter and 0x Settler), the hookless gap in bps per direction, the refusal pattern ("router only", "same for all", "nobody could swap"), and the latest probe if any. Sort by routed flow; filters for "takes more than 1%", "router only" and "all". Show the scan window and block from the feed. Rows whose `latestProbe.mode` is `dry-run` get a visible "fork rehearsal" badge; only `live` probes count as on-chain verdicts.
+3. **Home page "What we found on Base".** Three cards from the feed, with numbers computed from the data, not hard-coded: hooked pools with routed flow and UniversalRouter's share; how many of the top 40 accept only UniversalRouter (and that through UniversalRouter they return exactly the hookless output); how many of the top 40 return more than 1% less than an exact hookless re-run, with the largest one linked. One line under the cards: "Read-only measurements at Base block N. Reproduce with the cast commands in the repository."
+4. **Hook page.** When the hook has feed entries, show its pools' pre-screen rows (per sender path output, hookless output, gap) above the on-chain probe history, with a "Swap with a take limit" button per pool (the existing `/swap` link).
+
+`pnpm build` passes; paste the build output and the rendered text of `/` and `/hooks?filter=takes` from `pnpm start` (curl, stripped of markup).
