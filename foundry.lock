@@ -1,0 +1,14 @@
+{
+  "contracts/lib/forge-std": {
+    "rev": "15b2df92a05d4d2f76a06653872fefb287e0e01c"
+  },
+  "contracts/lib/v4-core": {
+    "rev": "bea7f6d1c11cd5dc4f0d5151ffa37a1c239feee6"
+  },
+  "ens/lib/forge-std": {
+    "tag": {
+      "name": "v1.17.0",
+      "rev": "f3dae6e6ee381f25eb6a246f7da9b85c91a68219"
+    }
+  }
+}
