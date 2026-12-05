@@ -1,19 +1,23 @@
 import "server-only";
 
 import {
+  BaseError,
+  RpcRequestError,
   formatUnits,
   parseAbi,
   parseEventLogs,
-  toHex,
+  parseAbiItem,
   zeroAddress,
   type Address,
   type Hash,
 } from "viem";
 import { baseReader, type BaseClient } from "@/lib/chain";
 import { readCoreTake } from "@/lib/coresim";
-import { poolManager, readPoolKey, swapEvent } from "@/lib/pool-manager";
+import { poolManager, readPoolKey, swapEvent, type PoolKey } from "@/lib/pool-manager";
 
-export const transferLimit = 25;
+const scanBlocks = 302_400n;
+const maxChunkBlocks = 50_000n;
+const transferEvent = parseAbiItem("event Transfer(address indexed from, address indexed to, uint256 value)");
 
 const erc20Metadata = parseAbi([
   "function decimals() view returns (uint8)",
@@ -49,42 +53,96 @@ async function inBatches<Input, Output>(
 }
 
 async function readWalletTransactions(client: BaseClient, address: Address) {
-  const transfers = await Promise.all([{ fromAddress: address }, { toAddress: address }].map(
-    (direction) => client.request({
-      method: "alchemy_getAssetTransfers",
-      params: [{
-        ...direction,
-        fromBlock: "0x0",
-        category: ["external", "erc20", "internal"],
-        excludeZeroValue: false,
-        order: "desc",
-        maxCount: toHex(transferLimit),
-      }],
-    }),
-  ));
-  return [...new Set(transfers.flatMap(({ transfers }) => transfers.map(({ hash }) => hash)))];
+  const toBlock = await client.getBlockNumber();
+  const fromBlock = toBlock >= scanBlocks ? toBlock - scanBlocks + 1n : 0n;
+
+  const results = await Promise.all((["from", "to"] as const).map(async (direction) => {
+    const hashes = new Set<Hash>();
+    let start = fromBlock;
+    let chunkBlocks = maxChunkBlocks;
+    let parallelChunks = 1;
+    while (start <= toBlock) {
+      const ranges = [];
+      for (let block = start; block <= toBlock && ranges.length < parallelChunks; block += chunkBlocks) {
+        const end = block + chunkBlocks - 1n;
+        ranges.push({ fromBlock: block, toBlock: end < toBlock ? end : toBlock });
+      }
+      try {
+        const results = await Promise.all(ranges.map((range) => client.getLogs({
+          event: transferEvent, args: { [direction]: address }, ...range, strict: true,
+        })));
+        for (const logs of results) {
+          for (const { transactionHash } of logs) hashes.add(transactionHash);
+        }
+        start = ranges[ranges.length - 1].toBlock + 1n;
+        parallelChunks = 4;
+      } catch (error) {
+        const rpcError = error instanceof BaseError
+          ? error.walk((cause) => cause instanceof RpcRequestError) as RpcRequestError | null
+          : null;
+        const details = [rpcError?.details, rpcError?.data].filter((value) => typeof value === "string").join(" ");
+        if (chunkBlocks === 1n ||
+          !/block range|range.{0,40}(?:blocks|limit)|too many (?:logs|results)|response size|query returned more/i.test(details)) {
+          throw error;
+        }
+        const limit = details.match(/(?:maximum|limit of|up to) (\d+) blocks?/i)?.[1];
+        const smaller = limit ? BigInt(limit) : 0n;
+        chunkBlocks = smaller > 0n && smaller < chunkBlocks ? smaller : chunkBlocks / 2n;
+        parallelChunks = 1;
+      }
+    }
+    return hashes;
+  }));
+  return { fromBlock, toBlock, hashes: [...new Set(results.flatMap((hashes) => [...hashes]))] };
 }
 
-export async function readHookedSwaps(client: BaseClient, hashes: Hash[]) {
-  const receipts = await inBatches(hashes, (hash) => client.getTransactionReceipt({ hash }));
-  const logs = parseEventLogs({
-    abi: [swapEvent],
-    logs: receipts.flatMap(({ logs }) => logs.filter(
-      ({ address }) => address.toLowerCase() === poolManager.toLowerCase(),
-    )),
+function readWalletLegs(receipt: Awaited<ReturnType<BaseClient["getTransactionReceipt"]>>, key: PoolKey, address: Address) {
+  const wallet = address.toLowerCase();
+  const currency0 = key.currency0.toLowerCase();
+  const currency1 = key.currency1.toLowerCase();
+  let net0 = 0n;
+  let net1 = 0n;
+
+  for (const { address: token, args: { from, to, value } } of parseEventLogs({
+    abi: [transferEvent],
+    logs: receipt.logs.filter(({ address: token, data, topics }) =>
+      (token.toLowerCase() === currency0 || token.toLowerCase() === currency1) &&
+      topics.length === 3 && data.length === 66,
+    ),
     strict: true,
-  }).sort((a, b) => {
+  })) {
+    const change = (to.toLowerCase() === wallet ? value : 0n) - (from.toLowerCase() === wallet ? value : 0n);
+    const currency = token.toLowerCase();
+    if (currency === currency0) net0 += change;
+    if (currency === currency1) net1 += change;
+  }
+
+  if (net0 < 0n && net1 > 0n) return { zeroForOne: true, netInput: -net0, actualOutput: net1 };
+  if (net1 < 0n && net0 > 0n) return { zeroForOne: false, netInput: -net1, actualOutput: net0 };
+  return null;
+}
+
+async function readHookedSwaps(client: BaseClient, hashes: Hash[], address: Address) {
+  const receipts = await inBatches(hashes, (hash) => client.getTransactionReceipt({ hash }));
+  const logs = receipts.flatMap((receipt) => {
+    const swaps = parseEventLogs({
+      abi: [swapEvent],
+      logs: receipt.logs.filter(({ address }) => address.toLowerCase() === poolManager.toLowerCase()),
+      strict: true,
+    });
+    return swaps.map((log) => ({ log, receipt, singleHop: swaps.length === 1 }));
+  }).sort(({ log: a }, { log: b }) => {
     if (a.blockNumber === b.blockNumber) return b.logIndex - a.logIndex;
     return a.blockNumber > b.blockNumber ? -1 : 1;
   });
 
-  const firstByPool = new Map(logs.map((log) => [log.args.id, log.blockNumber]));
+  const firstByPool = new Map(logs.map(({ log }) => [log.args.id, log.blockNumber]));
   const keys = new Map(await inBatches([...firstByPool], async ([id, block]) =>
     [id, await readPoolKey(client, id, block)] as const,
   ));
-  const hooked = logs.flatMap((log) => {
-    const key = keys.get(log.args.id);
-    return key && key.hooks !== zeroAddress ? [{ log, key }] : [];
+  const hooked = logs.flatMap((entry) => {
+    const key = keys.get(entry.log.args.id);
+    return key && key.hooks !== zeroAddress ? [{ ...entry, key }] : [];
   });
 
   const tokens = new Map(await inBatches(
@@ -101,28 +159,32 @@ export async function readHookedSwaps(client: BaseClient, hashes: Hash[]) {
     ] as const,
   ));
 
-  return inBatches(hooked, async ({ log, key }) => {
+  return inBatches(hooked, async ({ log, key, receipt, singleHop }) => {
     const { id: poolId, amount0, amount1 } = log.args;
     const { blockNumber, logIndex, transactionHash } = log;
     const blockSwaps = swapsByBlock.get(blockNumber);
     const earlierSwap = blockSwaps?.some((swap) =>
       swap.args.id === poolId && swap.logIndex < logIndex,
     ) ?? null;
+    const nativeLeg = key.currency0 === zeroAddress || key.currency1 === zeroAddress;
+    const walletLegs = singleHop && !nativeLeg ? readWalletLegs(receipt, key, address) : null;
+    const take = walletLegs
+      ? await readCoreTake(client, { key, ...walletLegs, blockNumber })
+      : { status: nativeLeg ? "native" as const : "multi-hop" as const };
     return {
       key, poolId, amount0, amount1, transactionHash, blockNumber, logIndex, earlierSwap,
       token0: tokens.get(key.currency0)!,
       token1: tokens.get(key.currency1)!,
-      take: await readCoreTake(client, { key, amount0, amount1, blockNumber }),
+      walletLegs, take,
     };
   });
 }
 
 export async function readWallet(address: Address) {
   try {
-    const { client, hasIndexer } = await baseReader();
-    if (!hasIndexer) return { status: "needs-indexer" as const };
-    const hashes = await readWalletTransactions(client, address);
-    return { status: "ready" as const, swaps: await readHookedSwaps(client, hashes) };
+    const client = await baseReader();
+    const { fromBlock, toBlock, hashes } = await readWalletTransactions(client, address);
+    return { status: "ready" as const, fromBlock, toBlock, swaps: await readHookedSwaps(client, hashes, address) };
   } catch {
     return { status: "unavailable" as const };
   }

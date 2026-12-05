@@ -4,22 +4,8 @@ import { createReadStream } from "node:fs";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { parseEnv } from "node:util";
-import { createPublicClient, http, rpcSchema, type Hash, type Hex } from "viem";
+import { createPublicClient, fallback, http } from "viem";
 import { base, mainnet } from "viem/chains";
-
-type TransfersRpc = [{
-  Method: "alchemy_getAssetTransfers";
-  Parameters: [{
-    fromBlock: Hex;
-    fromAddress?: string;
-    toAddress?: string;
-    category: ("external" | "erc20" | "internal")[];
-    excludeZeroValue: boolean;
-    order: "desc";
-    maxCount: Hex;
-  }];
-  ReturnType: { transfers: { hash: Hash }[]; pageKey?: string };
-}];
 
 async function baseRpcUrl() {
   if (process.env.BASE_RPC_URL) return process.env.BASE_RPC_URL;
@@ -29,7 +15,7 @@ async function baseRpcUrl() {
   try {
     for await (const line of lines) {
       if (/^\s*(?:export\s+)?BASE_RPC_URL\s*=/.test(line)) {
-        return parseEnv(line).BASE_RPC_URL || "https://base-rpc.publicnode.com";
+        return parseEnv(line).BASE_RPC_URL;
       }
     }
   } catch (error) {
@@ -38,24 +24,21 @@ async function baseRpcUrl() {
     lines.close();
     input.destroy();
   }
-
-  return "https://base-rpc.publicnode.com";
 }
 
 export async function baseReader() {
   const url = await baseRpcUrl();
-  const hostname = new URL(url).hostname;
-  return {
-    hasIndexer: /(?:^|\.)(?:alchemy\.com|alchemyapi\.io)$/.test(hostname),
-    client: createPublicClient({
-      chain: base,
-      rpcSchema: rpcSchema<TransfersRpc>(),
-      transport: http(url, { timeout: 8_000, retryCount: 1, batch: true }),
-    }),
-  };
+  const urls = url ? [url] : ["https://base-rpc.publicnode.com", "https://mainnet.base.org"];
+  return createPublicClient({
+    chain: base,
+    transport: fallback(
+      urls.map((endpoint) => http(endpoint, { timeout: 12_000 })),
+      { retryCount: 2, retryDelay: 500 },
+    ),
+  });
 }
 
-export type BaseClient = Awaited<ReturnType<typeof baseReader>>["client"];
+export type BaseClient = Awaited<ReturnType<typeof baseReader>>;
 
 export function ethereumReader() {
   return createPublicClient({

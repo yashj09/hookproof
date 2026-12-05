@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ArrowUpRight, Database, Wallet } from "lucide-react";
-import { getAddress, isAddress, type Address } from "viem";
+import { formatUnits, getAddress, isAddress, type Address } from "viem";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
@@ -11,7 +11,7 @@ import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
 import { numberFormat, shortAddress } from "@/lib/format";
-import { readWallet, tokenAmount, transferLimit } from "@/lib/wallet";
+import { readWallet, tokenAmount } from "@/lib/wallet";
 import WalletSkeleton from "./wallet-skeleton";
 
 export const metadata = { title: "Wallet swaps" };
@@ -19,21 +19,34 @@ export const dynamic = "force-dynamic";
 
 type WalletSwap = Extract<Awaited<ReturnType<typeof readWallet>>, { status: "ready" }>["swaps"][number];
 
+const takeLabels = {
+  native: "Native ETH leg, not scored",
+  "multi-hop": "Multi-hop, not scored",
+  pending: "Pending",
+  unavailable: "Unavailable",
+};
+
 function Replay({ swap }: { swap: WalletSwap }) {
-  const { take, earlierSwap } = swap;
-  const outputToken = swap.amount0 > 0n ? swap.token0 : swap.token1;
+  const { take, earlierSwap, walletLegs } = swap;
+  const inputToken = walletLegs?.zeroForOne ? swap.token0 : swap.token1;
+  const outputToken = walletLegs?.zeroForOne ? swap.token1 : swap.token0;
   return (
     <div className="space-y-1">
+      {walletLegs && (
+        <div>Paid {tokenAmount(walletLegs.netInput, inputToken)} and received {tokenAmount(walletLegs.actualOutput, outputToken)}</div>
+      )}
       {take.status === "simulated" ? (
         <>
-          <div>{tokenAmount(take.coreOutput, outputToken)} replay output</div>
+          <div>
+            An exact hookless re-run of the pool at block {numberFormat.format(swap.blockNumber - 1n)} gives {tokenAmount(take.coreOutput, outputToken)}.
+          </div>
           <div className="text-xs text-muted-foreground">
-            Gap {take.outputGap > 0n ? "+" : ""}{tokenAmount(take.outputGap, outputToken)}
+            Gap {take.outputGap > 0n ? "+" : ""}{tokenAmount(take.outputGap, outputToken)} ({formatUnits(take.takeBps, 2)}%)
           </div>
         </>
-      ) : <Badge variant="secondary">{take.status === "pending" ? "Pending" : "Unavailable"}</Badge>}
-      {earlierSwap && <Badge variant="outline" title="An earlier swap hit this pool in the same block">Approximate</Badge>}
-      {earlierSwap === null && <div className="text-xs text-muted-foreground">Block order unavailable</div>}
+      ) : <Badge variant="secondary">{takeLabels[take.status]}</Badge>}
+      {walletLegs && earlierSwap && <Badge variant="outline" title="An earlier swap hit this pool in the same block">Approximate</Badge>}
+      {walletLegs && earlierSwap === null && <div className="text-xs text-muted-foreground">Block order unavailable</div>}
     </div>
   );
 }
@@ -66,13 +79,6 @@ async function WalletResults({ wallet }: { wallet: Address }) {
   const result = await readWallet(wallet);
   return (
     <div className="mt-8 space-y-4">
-      {result.status === "needs-indexer" && (
-        <Alert>
-          <Database aria-hidden="true" />
-          <AlertTitle>Wallet lookup needs an indexer key</AlertTitle>
-          <AlertDescription>Configure an Alchemy Base mainnet URL as BASE_RPC_URL to look up wallet transfers.</AlertDescription>
-        </Alert>
-      )}
       {result.status === "unavailable" && (
         <Alert variant="destructive">
           <Database aria-hidden="true" />
@@ -83,9 +89,9 @@ async function WalletResults({ wallet }: { wallet: Address }) {
       {result.status === "ready" && (
         <>
           <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground">
-            Checked transactions from up to {transferLimit} recent indexed transfers in each direction.
-            Rows show the PoolManager swaps in those transactions and their signed deltas before afterSwap.
-            CoreSim compares logged output with a hookless replay using the logged input and the previous block’s state.
+            Scanned ERC-20 transfers to and from this wallet in Base blocks {numberFormat.format(result.fromBlock)}–{numberFormat.format(result.toBlock)} (about 7 days).
+            CoreSim compares the wallet’s net output with a hookless replay using its net input and the previous block’s pool state.
+            Router fees, if any, are included in the gap.
           </p>
           {result.swaps.length === 0 ? (
             <Card>

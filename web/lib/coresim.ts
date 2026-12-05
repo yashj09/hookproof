@@ -13,38 +13,35 @@ const lensAbi = parseAbi([
 
 type Take =
   | { status: "pending" | "unavailable" }
-  | { status: "simulated"; coreOutput: bigint; outputGap: bigint };
+  | { status: "simulated"; coreOutput: bigint; outputGap: bigint; takeBps: bigint };
 
 export async function readCoreTake(
   client: BaseClient,
-  { key, amount0, amount1, blockNumber }: {
+  { key, zeroForOne, netInput, actualOutput, blockNumber }: {
     key: PoolKey;
-    amount0: bigint;
-    amount1: bigint;
+    zeroForOne: boolean;
+    netInput: bigint;
+    actualOutput: bigint;
     blockNumber: bigint;
   },
 ): Promise<Take> {
   const bytecode = process.env.CORESIM_RUNTIME as Hex | undefined;
   if (!bytecode) return { status: "pending" };
 
-  const zeroForOne = amount0 < 0n;
-  const loggedInput = zeroForOne ? amount0 : amount1;
-  const loggedOutput = zeroForOne ? amount1 : amount0;
-  if (loggedInput >= 0n || loggedOutput <= 0n) return { status: "unavailable" };
-
   try {
     const result = await client.readContract({
       address: lensAddress,
       abi: lensAbi,
       functionName: "simulate",
-      args: [key, zeroForOne, loggedInput, zeroForOne ? 4_295_128_740n : 1_461_446_703_485_210_103_287_273_052_203_988_822_378_723_970_341n],
+      args: [key, zeroForOne, -netInput, zeroForOne ? 4_295_128_740n : 1_461_446_703_485_210_103_287_273_052_203_988_822_378_723_970_341n],
       blockNumber: blockNumber - 1n,
       stateOverride: [{ address: lensAddress, code: bytecode }],
     });
     const coreInput = zeroForOne ? result.amount0 : result.amount1;
     const coreOutput = zeroForOne ? result.amount1 : result.amount0;
-    if (coreInput !== loggedInput || coreOutput <= 0n) return { status: "unavailable" };
-    return { status: "simulated", coreOutput, outputGap: coreOutput - loggedOutput };
+    if (coreInput !== -netInput || coreOutput <= 0n) return { status: "unavailable" };
+    const outputGap = coreOutput - actualOutput;
+    return { status: "simulated", coreOutput, outputGap, takeBps: outputGap * 10_000n / coreOutput };
   } catch {
     return { status: "unavailable" };
   }
