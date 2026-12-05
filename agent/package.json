@@ -3,13 +3,19 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "contracts": "tsx src/contracts.ts",
+    "fork:deploy": "tsx src/contracts.ts --fork",
     "scan": "tsx src/scan.ts",
     "prescreen": "forge build --root probe-helper --quiet && tsx src/prescreen.ts",
     "report": "tsx src/report.ts",
+    "feed": "tsx src/feed.ts",
+    "agent": "tsx src/agent.ts",
     "check": "tsc --noEmit"
   },
   "dependencies": {
-    "viem": "2.48.8"
+    "@anthropic-ai/sdk": "^1.17.0",
+    "viem": "2.48.8",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "24.10.0",

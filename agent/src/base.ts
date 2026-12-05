@@ -87,21 +87,23 @@ export type ScanSummary = {
 
 export const routedFlow = (pool: HookedPool) => pool.routerSwaps30d + pool.settlerSwaps30d
 
-async function rpcUrl(): Promise<string> {
-  if (process.env.BASE_RPC_URL) return process.env.BASE_RPC_URL
+// A variable from the process environment, or else from the repo-root .env. Only the one line asked for is parsed.
+export async function setting(name: string): Promise<string | undefined> {
+  if (process.env[name]) return process.env[name]
   try {
     const file = await open(new URL('../../.env', import.meta.url))
     for await (const line of file.readLines()) {
-      if (/^\s*(?:export\s+)?BASE_RPC_URL\s*=/.test(line)) {
-        const url = parseEnv(line).BASE_RPC_URL
-        if (url && !url.includes('${')) return url
+      if (new RegExp(`^\\s*(?:export\\s+)?${name}\\s*=`).test(line)) {
+        const value = parseEnv(line)[name]
+        if (value && !value.includes('${')) return value
       }
     }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
   }
-  return defaultRpc
 }
+
+export const rpcUrl = async () => await setting('BASE_RPC_URL') ?? defaultRpc
 
 export class RpcError extends Error {
   constructor(readonly code: number, message: string, readonly data?: Hex) {
@@ -131,13 +133,31 @@ async function post<T>(url: string, method: string, params: unknown[]): Promise<
   return body.result
 }
 
-export async function baseRpc() {
-  const url = await rpcUrl()
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+
+// `at` points the client at another Base endpoint, for example a local anvil fork.
+export async function baseRpc(at?: string) {
+  const url = at ?? await rpcUrl()
+  // The public node allows 1,200 requests a minute per client; stay under it instead of running into 429s.
+  const spacing = url === defaultRpc ? 65 : 0
+  let nextSlot = 0
   async function rpc<T>(method: string, params: unknown[]): Promise<T> {
+    let limited = 0
     for (let attempt = 0; ; attempt++) {
+      if (spacing) {
+        const slot = Math.max(Date.now(), nextSlot)
+        nextSlot = slot + spacing
+        await sleep(Math.max(0, slot - Date.now()))
+      }
       try {
         return await post<T>(url, method, params)
       } catch (error) {
+        if (error instanceof RpcError && error.code === 429 && limited++ < 8) {
+          // The limit is a 60-second window, so short backoff cannot clear it.
+          await sleep(15_000)
+          attempt--
+          continue
+        }
         if (!transient(error)) throw error
         if (attempt === 6) {
           // The fallback has much tighter log limits, so it only backs up plain calls.
@@ -145,7 +165,7 @@ export async function baseRpc() {
           if (error instanceof RpcError) throw error
           throw new Error(`${method} could not reach the Base RPC: ${(error as Error).message}`)
         }
-        await new Promise(resolve => setTimeout(resolve, Math.min(500 * 2 ** attempt, 8000)))
+        await sleep(Math.min(500 * 2 ** attempt, 8000))
       }
     }
   }
