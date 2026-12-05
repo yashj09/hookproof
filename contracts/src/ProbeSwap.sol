@@ -47,6 +47,10 @@ library ProbeSwap {
     }
 
     function fund(SwapRequest memory request, address recipient) internal {
+        fundFrom(request, msg.sender, recipient);
+    }
+
+    function fundFrom(SwapRequest memory request, address payer, address recipient) internal {
         uint128 amount = request.amountIn;
         if (amount == 0 || amount > uint128(type(int128).max)) revert InvalidAmountIn();
         Currency currency = input(request);
@@ -57,7 +61,7 @@ library ProbeSwap {
 
         if (msg.value != 0) revert WrongNativeValue();
         uint256 beforeBalance = currency.balanceOf(recipient);
-        ERC20(Currency.unwrap(currency)).safeTransferFrom(msg.sender, recipient, amount);
+        ERC20(Currency.unwrap(currency)).safeTransferFrom(payer, recipient, amount);
         if (currency.balanceOf(recipient) != beforeBalance + amount) revert InvalidAmountIn();
     }
 }

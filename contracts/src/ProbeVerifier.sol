@@ -51,11 +51,19 @@ contract ProbeVerifier is IVerdictRegistry, TransientLock {
     mapping(uint32 probeId => uint128) public deliveredOut;
     uint32 private nextProbeId;
 
+    enum RealPath {
+        FRESH,
+        ROUTER
+    }
+
+    mapping(uint32 probeId => RealPath) public realPath;
+
     error OnlySelf();
     error UnexpectedObservation();
     error InsufficientObservationGas();
     error RouterResult(uint128 amount);
     error RouterFailed();
+    error BothSwapPathsFailed(bytes freshReason, bytes routerReason);
 
     event Probed(
         address indexed hook,
@@ -117,10 +125,7 @@ contract ProbeVerifier is IVerdictRegistry, TransientLock {
         (ok, verdict.routerOut) = _route(request);
         if (!ok) failures |= ROUTER_REFUSED;
 
-        ProbeProxy proxy = _clone(uint256(probeId) * 2 + 1);
-        Currency input = request.input();
-        if (!input.isAddressZero()) input.transfer(address(proxy), request.amountIn);
-        (verdict.actualOut, deliveredOut[probeId]) = proxy.execute{value: msg.value}(request, msg.sender);
+        (verdict.actualOut, deliveredOut[probeId]) = _execute(request, probeId);
 
         verdict.takeVsCore = int256(uint256(verdict.coreOut)) - int256(uint256(verdict.actualOut));
         if (verdict.takeVsCore > 0) {
@@ -135,6 +140,30 @@ contract ProbeVerifier is IVerdictRegistry, TransientLock {
         emit Probed(verdict.hook, verdict.poolId, probeId, msg.sender, verdict.flags, verdict.takeBps);
     }
 
+    function _execute(SwapRequest memory request, uint32 probeId) private returns (uint128, uint128) {
+        try this.executeFresh(request, probeId, msg.sender, msg.value) returns (uint128 actualOut, uint128 delivered) {
+            return (actualOut, delivered);
+        } catch (bytes memory freshReason) {
+            try this.executeRouter(request, msg.sender, msg.value) returns (uint128 actualOut, uint128 delivered) {
+                realPath[probeId] = RealPath.ROUTER;
+                return (actualOut, delivered);
+            } catch (bytes memory routerReason) {
+                revert BothSwapPathsFailed(freshReason, routerReason);
+            }
+        }
+    }
+
+    function executeFresh(SwapRequest calldata request, uint32 probeId, address recipient, uint256 nativeValue)
+        external
+        onlySelf
+        returns (uint128, uint128)
+    {
+        ProbeProxy proxy = _clone(uint256(probeId) * 2 + 1);
+        Currency input = request.input();
+        if (!input.isAddressZero()) input.transfer(address(proxy), request.amountIn);
+        return proxy.execute{value: nativeValue}(request, recipient);
+    }
+
     function observeFresh(SwapRequest calldata request, uint32 probeId) external onlySelf {
         ProbeProxy proxy = _clone(uint256(probeId) * 2);
         proxy.preview(request);
@@ -142,17 +171,26 @@ contract ProbeVerifier is IVerdictRegistry, TransientLock {
 
     function observeRouter(SwapRequest calldata request, uint256 nativeValue) external onlySelf {
         // Only the outer frame can report an observation. Failed token or router calls cannot forge it.
-        try this.executeRouter(request, nativeValue) returns (uint128 amount) {
+        try this.executeRouter(request, address(routerProbe), nativeValue) returns (uint128 amount, uint128) {
             revert RouterResult(amount);
         } catch {
             revert RouterFailed();
         }
     }
 
-    function executeRouter(SwapRequest calldata request, uint256 nativeValue) external onlySelf returns (uint128) {
+    function executeRouter(SwapRequest calldata request, address recipient, uint256 nativeValue)
+        external
+        onlySelf
+        returns (uint128, uint128)
+    {
         Currency input = request.input();
-        if (!input.isAddressZero()) input.transfer(address(routerProbe), request.amountIn);
-        return routerProbe.execute{value: nativeValue}(request);
+        if (!input.isAddressZero()) {
+            address receiver = address(routerProbe);
+            uint256 beforeBalance = input.balanceOf(receiver);
+            input.transfer(receiver, request.amountIn);
+            if (input.balanceOf(receiver) != beforeBalance + request.amountIn) revert ProbeSwap.InvalidAmountIn();
+        }
+        return routerProbe.execute{value: nativeValue}(request, recipient);
     }
 
     function _clone(uint256 salt) private returns (ProbeProxy) {

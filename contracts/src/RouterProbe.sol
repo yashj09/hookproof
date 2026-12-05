@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.26;
 
+import {SafeCast} from "@uniswap/v4-core/src/libraries/SafeCast.sol";
 import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
 import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
 import {ERC20} from "solmate/src/tokens/ERC20.sol";
@@ -31,29 +32,60 @@ IPermit2 constant BASE_PERMIT2 = IPermit2(0x000000000022D473030F116dDEE9F6B43aC7
 contract RouterProbe {
     using ProbeSwap for SwapRequest;
     using SafeTransferLib for ERC20;
+    using SafeCast for uint256;
 
+    bytes1 private constant TRANSFER = 0x05;
     bytes1 private constant V4_SWAP = 0x10;
     bytes1 private constant SWAP_EXACT_IN_SINGLE = 0x06;
     bytes1 private constant SETTLE_ALL = 0x0c;
     bytes1 private constant TAKE = 0x0e;
 
-    address private immutable verifier = msg.sender;
+    address private immutable controller = msg.sender;
 
     error Unauthorized();
     error InvalidObservation();
+    error InvalidNativeRefund();
 
     receive() external payable {}
 
-    function execute(SwapRequest calldata request) external payable returns (uint128 amountOut) {
-        if (msg.sender != verifier) revert Unauthorized();
+    function execute(SwapRequest calldata request, address recipient)
+        external
+        payable
+        returns (uint128 amountOut, uint128 delivered)
+    {
+        if (msg.sender != controller) revert Unauthorized();
         Currency input = request.input();
-        Currency output = request.output();
-        if (!input.isAddressZero()) {
-            address token = Currency.unwrap(input);
+        address token = Currency.unwrap(input);
+        uint256 inputBaseline;
+        if (input.isAddressZero()) {
+            inputBaseline = address(BASE_ROUTER).balance;
+        } else {
+            inputBaseline = input.balanceOf(address(this)) - request.amountIn;
             ERC20(token).safeApprove(address(BASE_PERMIT2), request.amountIn);
             BASE_PERMIT2.approve(token, address(BASE_ROUTER), request.amountIn, uint48(block.timestamp));
         }
 
+        Currency output = request.output();
+        address receiver = output.isAddressZero() ? address(this) : recipient;
+        uint256 beforeBalance = output.balanceOf(receiver);
+        amountOut = _swap(request, input, output, receiver);
+        delivered = (output.balanceOf(receiver) - beforeBalance).toUint128();
+        if (output.isAddressZero() && receiver != recipient && delivered != 0) output.transfer(recipient, delivered);
+
+        if (input.isAddressZero()) {
+            _refundNative(inputBaseline, recipient);
+        } else {
+            ERC20(token).safeApprove(address(BASE_PERMIT2), 0);
+            BASE_PERMIT2.approve(token, address(BASE_ROUTER), 0, 0);
+            uint256 refund = input.balanceOf(address(this)) - inputBaseline;
+            if (refund != 0 && recipient != address(this)) input.transfer(recipient, refund);
+        }
+    }
+
+    function _swap(SwapRequest calldata request, Currency input, Currency output, address receiver)
+        private
+        returns (uint128 amountOut)
+    {
         IUniversalRouter.ExactInputSingleParams memory swapParams = IUniversalRouter.ExactInputSingleParams(
             request.key, request.zeroForOne, request.amountIn, type(uint128).max, request.hookData
         );
@@ -76,12 +108,22 @@ contract RouterProbe {
         if (amountOut != 0) {
             actions = new bytes[](3);
             actions[1] = abi.encode(input, uint256(request.amountIn));
-            actions[2] = abi.encode(output, address(this), uint256(amountOut));
+            actions[2] = abi.encode(output, receiver, uint256(amountOut));
             actionCodes = abi.encodePacked(actionCodes, TAKE);
         }
         actions[0] = abi.encode(swapParams);
         commands[0] = abi.encode(actionCodes, actions);
         BASE_ROUTER.execute{value: msg.value}(abi.encodePacked(V4_SWAP), commands, block.timestamp);
+    }
+
+    function _refundNative(uint256 baseline, address recipient) private {
+        // Return only this swap's unspent value. A sweep could include the router's existing balance.
+        uint256 refund = address(BASE_ROUTER).balance - baseline;
+        if (refund == 0) return;
+        if (refund > msg.value) revert InvalidNativeRefund();
+        bytes[] memory inputs = new bytes[](1);
+        inputs[0] = abi.encode(address(0), recipient, refund);
+        BASE_ROUTER.execute(abi.encodePacked(TRANSFER), inputs, block.timestamp);
     }
 
     function _observedOutput(bytes memory reason) private pure returns (uint128) {

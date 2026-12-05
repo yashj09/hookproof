@@ -31,6 +31,8 @@ contract SwapLocker is IUnlockCallback {
         manager = manager_;
     }
 
+    receive() external payable {}
+
     function observeSwap(PoolKey memory key, SwapParams memory params)
         external
         returns (BalanceDelta delta, uint160 sqrtPriceAfter, int24 tickAfter)
@@ -84,8 +86,13 @@ contract SwapLocker is IUnlockCallback {
     function _settle(Currency token, int128 delta) private {
         if (delta == 0) return;
         manager.sync(token);
-        TestToken(Currency.unwrap(token)).mint(address(manager), uint256(-int256(delta)));
-        manager.settle();
+        uint256 amount = uint256(-int256(delta));
+        if (token.isAddressZero()) {
+            manager.settle{value: amount}();
+        } else {
+            TestToken(Currency.unwrap(token)).mint(address(manager), amount);
+            manager.settle();
+        }
     }
 }
 

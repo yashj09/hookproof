@@ -7,6 +7,7 @@ import {IHooks} from "@uniswap/v4-core/src/interfaces/IHooks.sol";
 import {CustomRevert} from "@uniswap/v4-core/src/libraries/CustomRevert.sol";
 import {Hooks} from "@uniswap/v4-core/src/libraries/Hooks.sol";
 import {StateLibrary} from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
+import {BeforeSwapDelta, BeforeSwapDeltaLibrary} from "@uniswap/v4-core/src/types/BeforeSwapDelta.sol";
 import {BalanceDelta} from "@uniswap/v4-core/src/types/BalanceDelta.sol";
 import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
 import {PoolId} from "@uniswap/v4-core/src/types/PoolId.sol";
@@ -16,6 +17,7 @@ import {CheckedSwap} from "../src/CheckedSwap.sol";
 import {HookBond} from "../src/HookBond.sol";
 import {TransientLock} from "../src/ProbeSwap.sol";
 import {ProbeVerifier} from "../src/ProbeVerifier.sol";
+import {RouterProbe} from "../src/RouterProbe.sol";
 import {
     Verdict,
     FLAG_SENDER_DISCRIMINATION,
@@ -61,6 +63,25 @@ contract MockAfterSwap {
         fee = int128(int256(output) * int256(uint256(feeBps)) / 10_000);
         if (fee != 0) manager.take(params.zeroForOne ? key.currency1 : key.currency0, address(this), uint128(fee));
         return (IHooks.afterSwap.selector, fee);
+    }
+}
+
+contract RouterOnlyHook {
+    address private immutable router;
+
+    error Refused();
+
+    constructor(ProbeVerifier verifier) {
+        router = address(verifier.ROUTER());
+    }
+
+    function beforeSwap(address sender, PoolKey calldata, SwapParams calldata, bytes calldata)
+        external
+        view
+        returns (bytes4, BeforeSwapDelta, uint24)
+    {
+        if (sender != router) revert Refused();
+        return (IHooks.beforeSwap.selector, BeforeSwapDeltaLibrary.ZERO_DELTA, 0);
     }
 }
 
@@ -143,6 +164,7 @@ contract ProbeForkTest is Test {
         PoolKey memory key = _mockPool(0, false, false);
         uint256 beforeBalance = key.currency1.balanceOf(PROBER);
         (Verdict memory verdict, uint256 gasUsed) = _probe(key);
+        assertEq(uint8(verifier.realPath(verdict.probeId)), uint8(ProbeVerifier.RealPath.FRESH), "fresh swap committed");
         assertEq(verdict.flags, 0, "honest hook has no flags");
         assertEq(verdict.takeBps, 0, "honest hook takes zero bps");
         assertEq(verdict.actualOut, verdict.coreOut, "honest caller output equals hookless replay");
@@ -245,6 +267,71 @@ contract ProbeForkTest is Test {
         );
         assertEq(verdict.flags, FLAG_SENDER_DISCRIMINATION, "only one sender path refused");
         assertEq(verdict.actualOut, verdict.freshOut, "fresh sender can still execute");
+    }
+
+    function test_routerOnlyProbeAndCheckedSwap() external {
+        address hook = _routerOnlyHook();
+        PoolKey memory key = _initPool(hook);
+        _bond(key, 0);
+        vm.etch(Currency.unwrap(currency1), address(new TransferFeeToken()).code);
+
+        uint256 beforeBalance = key.currency1.balanceOf(PROBER);
+        vm.prank(PROBER);
+        uint32 id = verifier.probe(key, true, AMOUNT, "");
+        Verdict memory verdict = verifier.latest(hook);
+        assertEq(uint8(verifier.realPath(id)), uint8(ProbeVerifier.RealPath.ROUTER), "router swap committed");
+        assertEq(
+            verifier.pathFailures(id), verifier.FRESH_REFUSED() | verifier.QUOTER_REFUSED(), "fresh and quoter refused"
+        );
+        assertEq(verdict.freshOut, 0, "fresh path records no output");
+        assertEq(verdict.flags, FLAG_SENDER_DISCRIMINATION, "sender refusal is flagged");
+        assertEq(verdict.actualOut, verdict.routerOut, "committed output matches router preview");
+        assertEq(verdict.actualOut, verdict.coreOut, "router-only mock charges no hook take");
+        uint128 probeDelivery = verifier.deliveredOut(id);
+        assertEq(probeDelivery, key.currency1.balanceOf(PROBER) - beforeBalance, "prober received output");
+        assertEq(probeDelivery, verdict.actualOut - verdict.actualOut / 100, "transfer fee only reduces delivery");
+        assertEq(key.currency0.balanceOf(PROBER), 9 * AMOUNT, "only one probe input was spent");
+        (,,,, uint256 bondAmount) = bond.bonds(verdict.poolId);
+        assertEq(bondAmount, 1 ether, "fresh refusal leaves the pool bond intact");
+        assertEq(PROBER.balance, 0, "refusal earns no reward");
+
+        (uint160 beforePrice,,,) = MANAGER.getSlot0(key.toId());
+        beforeBalance = key.currency1.balanceOf(PROBER);
+        vm.prank(PROBER);
+        vm.expectPartialRevert(CheckedSwap.InsufficientOutput.selector);
+        checkedSwap.swap(key, true, AMOUNT, 50, 0);
+        vm.prank(PROBER);
+        vm.expectPartialRevert(CheckedSwap.InsufficientOutput.selector);
+        checkedSwap.swap(key, true, AMOUNT, 200, type(uint128).max);
+        (uint160 afterPrice,,,) = MANAGER.getSlot0(key.toId());
+        assertEq(afterPrice, beforePrice, "rejected router swaps roll back the pool");
+        assertEq(key.currency1.balanceOf(PROBER), beforeBalance, "rejected router swaps roll back delivery");
+        assertEq(key.currency0.balanceOf(PROBER), 9 * AMOUNT, "rejected router swaps roll back funding");
+
+        vm.prank(PROBER);
+        uint128 delivered = checkedSwap.swap(key, true, AMOUNT, 200, 1);
+        assertEq(key.currency1.balanceOf(PROBER) - beforeBalance, delivered, "checked router swap delivers net output");
+        assertEq(key.currency0.balanceOf(PROBER), 8 * AMOUNT, "only one checked input was spent");
+    }
+
+    function test_routerOnlyNativePartialFillRefundsUnspentInput() external {
+        PoolKey memory key = PoolKey(Currency.wrap(address(0)), currency1, 500, 200, IHooks(_routerOnlyHook()));
+        vm.deal(address(locker), 100_000 ether);
+        _initPool(key);
+
+        uint128 amountIn = 100_000 ether;
+        vm.deal(PROBER, amountIn);
+        address router = address(verifier.ROUTER());
+        vm.deal(router, 2 ether);
+        uint256 managerBalance = address(MANAGER).balance;
+        vm.prank(PROBER);
+        uint32 id = verifier.probe{value: amountIn}(key, true, amountIn, "");
+
+        assertEq(uint8(verifier.realPath(id)), uint8(ProbeVerifier.RealPath.ROUTER), "native input uses the router");
+        assertEq(router.balance, 2 ether, "refund preserves the router's existing balance");
+        assertGt(PROBER.balance, 0, "partial fill refunds unspent native input");
+        assertEq(amountIn - PROBER.balance, address(MANAGER).balance - managerBalance, "caller pays only settled input");
+        assertEq(key.currency1.balanceOf(PROBER), verifier.deliveredOut(id), "caller receives routed output");
     }
 
     function test_outputTransferFeeDoesNotSlashHonestHook() external {
@@ -420,7 +507,13 @@ contract ProbeForkTest is Test {
         );
 
         vm.prank(PROBER);
-        vm.expectRevert(expected);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                ProbeVerifier.BothSwapPathsFailed.selector,
+                expected,
+                abi.encodeWithSelector(RouterProbe.InvalidObservation.selector)
+            )
+        );
         verifier.probe(key, true, AMOUNT, "");
         assertEq(verifier.verdictCount(hook), 0, "reentrant failure leaves no verdict");
         assertEq(currency0.balanceOf(PROBER), 10 * AMOUNT, "reentrant failure refunds input by reverting");
@@ -444,6 +537,11 @@ contract ProbeForkTest is Test {
 
     function _mockPool(uint16 feeBps, bool discriminate, bool refuse) private returns (PoolKey memory) {
         return _initPool(_install(address(new MockAfterSwap(verifier, feeBps, discriminate, refuse, refuse)).code));
+    }
+
+    function _routerOnlyHook() private returns (address hook) {
+        hook = address(uint160(0x10000) | Hooks.BEFORE_SWAP_FLAG);
+        vm.etch(hook, address(new RouterOnlyHook(verifier)).code);
     }
 
     function _install(bytes memory code) private returns (address hook) {
