@@ -2,7 +2,7 @@ import { appendFile, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import {
-  createPublicClient, createWalletClient, decodeEventLog, encodeFunctionData, erc20Abi, formatUnits, http, parseAbi,
+  createPublicClient, createWalletClient, decodeErrorResult, decodeEventLog, encodeFunctionData, erc20Abi, formatUnits, http, parseAbi,
   toFunctionSelector, toHex, zeroAddress, type Account, type Address, type Hex,
 } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
@@ -18,6 +18,7 @@ import { writeFeed } from './feed.js'
 import { compare, hypothesise, type Comparison, type Evidence, type Hypothesis } from './hypothesis.js'
 import type { DirectionResult, PoolPrescreen, PrescreenFile } from './prescreen.js'
 import { revertReason } from './probe.js'
+import { isNativeToken, mintStandIn, standIn, type StandIn } from './standin.js'
 
 const verifierAbi = parseAbi([
   'struct PoolKey { address currency0; address currency1; uint24 fee; int24 tickSpacing; address hooks; }',
@@ -36,8 +37,20 @@ const failureNames = ['V4Quoter', 'UniversalRouter', 'fresh address']
 const bits = (value: number, names: string[]) => names.filter((_, index) => value & (1 << index))
 const verifierErrors = Object.fromEntries([
   'InvalidAmountIn()', 'WrongNativeValue()', 'InsufficientObservationGas()', 'InvalidSwapDelta()', 'ReentrantCall()', 'UnexpectedObservation()',
-  'BothSwapPathsFailed(bytes,bytes)',
 ].map(error => [toFunctionSelector(error), error]))
+const bothFailedAbi = parseAbi(['error BothSwapPathsFailed(bytes freshReason, bytes routerReason)'])
+
+function probeRevert(data: Hex | undefined, message: string): string {
+  if (!data || data === '0x') return message.slice(0, 160)
+  const selector = data.slice(0, 10)
+  if (verifierErrors[selector]) return `ProbeVerifier reverted with ${verifierErrors[selector]}`
+  try {
+    const [fresh, routed] = decodeErrorResult({ abi: bothFailedAbi, data }).args
+    return `both real swap paths failed: fresh proxy (${revertReason(fresh)}), UniversalRouter (${revertReason(routed)})`
+  } catch {
+    return revertReason(data)
+  }
+}
 // ERC-1967 implementation slot.
 const implementationSlot = '0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc'
 const probeGas = 8_000_000n
@@ -58,11 +71,14 @@ export type ProbeRecord = {
   usd: number | null
   rank: { score: number; reasons: string[] }
   sizing: string
+  // Dry runs only: Base-native tokens (code 0xef) that anvil cannot execute and that were replaced by a plain ERC-20 on the fork.
+  forkStandIns?: StandIn[]
   hypothesis: Hypothesis
 } & ({
   outcome: 'verdict'
   txHash: Hex
   gasUsed: string
+  // L2 execution gas only; the L1 data fee is not in the receipt fields used here.
   gasUsd: number
   verdict: {
     blockNumber: number; probeId: number; quoterOut: string; routerOut: string; freshOut: string; actualOut: string; coreOut: string
@@ -72,8 +88,12 @@ export type ProbeRecord = {
   takeBpsExact: number
   flags: string[]
   refusedPaths: string[]
-  deliveredOut: string | null
-  realPath: 'fresh proxy' | 'UniversalRouter' | null
+  // ProbeVerifier.pathFailures: bit 1 V4Quoter, 2 UniversalRouter, 4 fresh proxy; the paths that reverted in the dry runs.
+  pathFailures: number
+  // Output tokens that reached the prober, by balance difference. Below actualOut when the token charges on transfer.
+  deliveredOut: string
+  // ProbeVerifier.realPath: who made the real swap. UniversalRouter only when the hook refused the fresh proxy.
+  realPath: 'fresh proxy' | 'UniversalRouter'
   // The hookless re-run repeated by eth_call on the block before the probe. Equal unless an earlier transaction in the probe's block moved the pool.
   replay: { block: number; coreOut: string | null; matches: boolean }
   comparison: Comparison
@@ -132,7 +152,7 @@ function rank(
   pools: HookedPool[], screen: PrescreenFile, history: ProbeRecord[], inputs: Set<Address>, forced: Set<string>,
 ): Candidate[] {
   const byId = new Map(pools.map(pool => [pool.poolId, pool]))
-  const maxFlow = Math.max(...screen.pools.map(entry => routedFlow(byId.get(entry.poolId)!)))
+  const maxFlow = Math.max(1, ...screen.pools.flatMap(entry => byId.has(entry.poolId) ? [routedFlow(byId.get(entry.poolId)!)] : []))
   const lastProbe = new Map<string, number>()
   for (const probe of history) lastProbe.set(probe.poolId, Date.parse(probe.time))
   const candidates: Candidate[] = []
@@ -203,6 +223,8 @@ function describe(record: ProbeRecord & { outcome: 'verdict' }, symbols: { in: s
     refused.has('V4Quoter') ? 'V4Quoter reverted on this swap, so there is no quote to compare.'
       : record.flags.includes('QUOTE_MISMATCH') ? `V4Quoter quoted ${amount(verdict.quoterOut, decimals.out, symbols.out)}, which differs from the executed output.`
         : 'V4Quoter quoted the executed output.',
+    record.deliveredOut === verdict.actualOut ? ''
+      : `The prober received ${amount(record.deliveredOut, decimals.out, symbols.out)}, not the ${amount(verdict.actualOut, decimals.out, symbols.out)} the pool paid out; the difference left in the token transfer, after the swap.`,
     record.flags.includes('EXCEEDS_DECLARED') ? 'The take is above the fee bonded for this pool in HookBond.' : '',
     `Prediction (${record.hypothesis.from === 'llm' ? `${record.hypothesis.model} from the hook source` : 'pre-screen baseline, no model'}): take ${record.comparison.take.predictedBps} bps, ${record.comparison.senders.predicted ? 'senders treated differently' : 'senders treated alike'}. Measured: take ${take} bps, ${record.comparison.senders.measured ? 'senders treated differently' : 'senders treated alike'}. The prediction was ${record.comparison.result}.`,
   ]
@@ -284,8 +306,10 @@ async function main() {
   const mined = (hash: Hex) => reader.waitForTransactionReceipt({ hash, timeout: 120_000 })
 
   // Fork only: move tokens out of the PoolManager's own reserves so the dev account can pay for a probe.
+  const standIns = new Map<Address, StandIn>()
   async function dealOnFork(token: Address, amount: bigint) {
     if (token === zeroAddress) return
+    if (standIns.has(token)) return mintStandIn(rpc, token, prober, amount)
     if (token === weth) {
       await mined(await wallet.writeContract({ address: weth, abi: wethAbi, functionName: 'deposit', value: amount }))
       return
@@ -304,14 +328,17 @@ async function main() {
   async function size(candidate: Candidate): Promise<{ amountIn: bigint; usd: number | null; why: string } | string> {
     const { key } = candidate.pool
     const tokenUsd = usdPrice(candidate.input)
-    const remaining = budgetUsd - spent
+    // Gas counts against the budget too, so each probe sets aside the cost of its full gas limit at three times the base fee.
+    const gasCeilingUsd = Number(probeGas * ((await reader.getBlock()).baseFeePerGas ?? 0n) * 3n) / 1e18 * price
+    const remaining = budgetUsd - spent - gasCeilingUsd
     if (tokenUsd === null) {
-      // Only reachable for a pool named with --pool on a fork: reuse the pre-screen's unit amount.
+      // Only reachable for a pool named with --pool. Real money never goes into a swap the USD budget cannot bound.
+      if (live) return `input token ${symbol(candidate.input)} has no USD price, so the budget cannot bound it; live probes take ETH, WETH or USDC only`
       return { amountIn: BigInt(candidate.direction.amountIn), usd: null, why: 'input token has no USD price; used the pre-screen amount, outside the USD budget' }
     }
-    if (remaining < 0.5) return `budget exhausted (${usdText(spent)} of ${usdText(budgetUsd)} spent)`
+    if (remaining < 0.5) return `budget exhausted (${usdText(spent)} of ${usdText(budgetUsd)} spent, ${usdText(gasCeilingUsd)} set aside for gas, and no probe goes below $0.50)`
     // Bigger probes go to higher-ranked pools; nothing goes below $0.50, where rounding dominates the bps.
-    let usd = Math.min(maxUsd, remaining, Math.max(0.5, Math.round(maxUsd * candidate.score) / 100))
+    let usd = Math.min(maxUsd - gasCeilingUsd, remaining, Math.max(0.5, Math.round(maxUsd * candidate.score) / 100))
     for (let halvings = 0; ; halvings++) {
       const amountIn = BigInt(Math.round(usd / tokenUsd * 10 ** unit(candidate.input)))
       const [full, tenth] = await Promise.all([
@@ -338,6 +365,15 @@ async function main() {
     const pair = `${symbol(candidate.input)} → ${symbol(candidate.output)}`
     console.log(`\n── ${pair}, pool ${candidate.pool.poolId}, hook ${key.hooks}${candidate.forced ? ' (named with --pool)' : ''}`)
     console.log(`   rank ${candidate.score}: ${candidate.reasons.join('; ')}`)
+
+    if (!live) {
+      for (const token of [key.currency0, key.currency1]) {
+        if (token === zeroAddress || standIns.has(token) || !await isNativeToken(rpc, token)) continue
+        standIns.set(token, await standIn(rpc, token, symbol(token), [manager, key.hooks]))
+        console.log(`   fork stand-in: ${symbol(token)} (${token}) is a Base-native token (code 0xef) that anvil cannot execute; replaced on the fork by a plain ERC-20 with the real decimals, supply and PoolManager and hook balances of block ${standIns.get(token)!.forkBlock}`)
+      }
+    }
+    const used = [key.currency0, key.currency1].flatMap(token => standIns.get(token) ?? [])
 
     const sized = await size(candidate)
     if (typeof sized === 'string') {
@@ -376,7 +412,8 @@ async function main() {
 
     const common = {
       time: new Date().toISOString(), mode, run, rpcHost: rpc.host, verifier, prober, poolId: candidate.pool.poolId, hook: key.hooks, key, pair,
-      zeroForOne, amountIn: amountIn.toString(), usd, rank: { score: candidate.score, reasons: candidate.reasons }, sizing: sized.why, hypothesis,
+      zeroForOne, amountIn: amountIn.toString(), usd, rank: { score: candidate.score, reasons: candidate.reasons }, sizing: sized.why,
+      ...(used.length ? { forkStandIns: used } : {}), hypothesis,
     } as const
     const call = { address: verifier, abi: verifierAbi, functionName: 'probe', args: [key, zeroForOne, amountIn, '0x'], value: native ? amountIn : 0n, gas: probeGas } as const
     perHookCount.set(key.hooks, (perHookCount.get(key.hooks) ?? 0) + 1)
@@ -387,8 +424,7 @@ async function main() {
       from: prober, to: verifier, data: encodeFunctionData(call), value: toHex(call.value), gas: toHex(probeGas),
     }, 'latest']).then(() => null, (error: unknown) => {
       if (!(error instanceof RpcError) || !/revert/i.test(error.message)) throw error
-      const selector = error.data?.slice(0, 10) ?? ''
-      return verifierErrors[selector] ? `ProbeVerifier reverted with ${verifierErrors[selector]}` : error.data && error.data !== '0x' ? revertReason(error.data) : error.message.slice(0, 160)
+      return probeRevert(error.data, error.message)
     })
     if (refusal !== null) {
       const note = `The probe of pool ${short(candidate.pool.poolId)} (${pair}, ${formatUnits(amountIn, await decimalsOf(candidate.input))} ${symbol(candidate.input)}) could not run: simulated first by eth_call, the probe transaction reverts (${refusal}). Nothing was spent and no verdict was recorded. The pre-screen for this pool reads: ${candidate.screen.notes}.`
@@ -399,7 +435,13 @@ async function main() {
       continue
     }
 
-    const txHash = await wallet.writeContract(call)
+    // Anvil suggests a 1 gwei tip, about a thousand times Base's; a dry run pays the tip Base itself suggests so its gas cost is a usable estimate.
+    const fees = live ? {} : await (async () => {
+      const tip = BigInt(await (await baseRpc())<Hex>('eth_maxPriorityFeePerGas', []))
+      const { baseFeePerGas } = await reader.getBlock()
+      return { maxPriorityFeePerGas: tip, maxFeePerGas: (baseFeePerGas ?? 0n) * 2n + tip }
+    })()
+    const txHash = await wallet.writeContract({ ...call, ...fees })
     const receipt = await mined(txHash)
     if (receipt.status !== 'success') throw new Error(`Probe transaction ${txHash} reverted after a clean simulation`)
     const probed = receipt.logs.filter(log => log.address.toLowerCase() === verifier.toLowerCase()).flatMap(log => {
@@ -414,13 +456,12 @@ async function main() {
     const at = { blockNumber: receipt.blockNumber }
     const verdict = await reader.readContract({ address: verifier, abi: verifierAbi, functionName: 'latest', args: [key.hooks], ...at })
     if (verdict.probeId !== probeId) throw new Error(`latest(${key.hooks}) is probe ${verdict.probeId}, expected ${probeId}`)
-    // Views added by later contract versions; older deployments simply lack them.
-    const optional = <T>(read: Promise<T>) => read.catch(() => null)
     const [failures, delivered, path] = await Promise.all([
       reader.readContract({ address: verifier, abi: verifierAbi, functionName: 'pathFailures', args: [probeId], ...at }),
-      optional(reader.readContract({ address: verifier, abi: verifierAbi, functionName: 'deliveredOut', args: [probeId], ...at })),
-      optional(reader.readContract({ address: verifier, abi: verifierAbi, functionName: 'realPath', args: [probeId], ...at })),
+      reader.readContract({ address: verifier, abi: verifierAbi, functionName: 'deliveredOut', args: [probeId], ...at }),
+      reader.readContract({ address: verifier, abi: verifierAbi, functionName: 'realPath', args: [probeId], ...at }),
     ])
+    if (path > 1) throw new Error(`Unknown realPath ${path} for probe ${probeId}`)
     const replayed = await coreSim(rpc, lens, key, zeroForOne, amountIn, Number(receipt.blockNumber) - 1)
     const exact = gapBps(verdict.coreOut, verdict.actualOut) ?? 0
     const gasUsd = Number(receipt.gasUsed * receipt.effectiveGasPrice) / 1e18 * price
@@ -433,8 +474,7 @@ async function main() {
         takeVsCore: verdict.takeVsCore.toString(), takeBps: verdict.takeBps, flags: verdict.flags,
       },
       takeBpsExact: exact, flags: flagList, refusedPaths: bits(failures, failureNames),
-      deliveredOut: delivered === null ? null : delivered.toString(),
-      realPath: path === null ? null : path === 0 ? 'fresh proxy' : 'UniversalRouter',
+      pathFailures: failures, deliveredOut: delivered.toString(), realPath: path === 0 ? 'fresh proxy' : 'UniversalRouter',
       replay: {
         block: Number(receipt.blockNumber) - 1, coreOut: replayed.ok ? replayed.out : null,
         matches: replayed.ok && BigInt(replayed.out) === verdict.coreOut,
@@ -444,12 +484,14 @@ async function main() {
     }
     record.note = describe(record, { in: symbol(candidate.input), out: symbol(candidate.output) },
       { in: await decimalsOf(candidate.input), out: await decimalsOf(candidate.output) })
+    if (used.length) record.note += ` Fork rehearsal only: ${used.map(entry => symbol(entry.token)).join(' and ')} is a Base-native token that the local fork cannot execute, so a plain ERC-20 with the same balances stood in for it.`
     await appendFile(probesPath, JSON.stringify(record) + '\n')
     spent += (usd ?? 0) + gasUsd
 
-    console.log(`   tx ${txHash} in block ${receipt.blockNumber}, gas ${receipt.gasUsed} (${usdText(gasUsd)})`)
+    console.log(`   tx ${txHash} in block ${receipt.blockNumber}, gas ${receipt.gasUsed} ($${gasUsd.toFixed(4)} of L2 execution gas)`)
     console.log(`   verdict #${probeId}: quoter ${verdict.quoterOut}, router ${verdict.routerOut}, fresh ${verdict.freshOut}, actual ${verdict.actualOut}, core ${verdict.coreOut}`)
-    console.log(`   take ${verdict.takeVsCore} units = ${exact} bps (on-chain takeBps ${verdict.takeBps}); flags ${flagList.join(', ') || 'none'}; refused paths ${record.refusedPaths.join(', ') || 'none'}${record.realPath ? `; real swap via ${record.realPath}` : ''}`)
+    console.log(`   take ${verdict.takeVsCore} units = ${exact} bps (on-chain takeBps ${verdict.takeBps}); flags ${flagList.join(', ') || 'none'}`)
+    console.log(`   realPath ${path} (${record.realPath}); deliveredOut ${delivered}${delivered === verdict.actualOut ? ' (all of actualOut reached the prober)' : ` (actualOut ${verdict.actualOut})`}; pathFailures ${failures} (${record.refusedPaths.join(', ') || 'no path refused'})`)
     console.log(`   replay: CoreSim by eth_call at block ${record.replay.block} returns ${record.replay.coreOut} (${record.replay.matches ? 'matches the verdict' : 'DIFFERS from the verdict'})`)
     console.log(`   hypothesis ${record.comparison.result}: take predicted ${record.comparison.take.predictedBps} bps vs measured ${exact} bps (tolerance ${record.comparison.take.withinBps.toFixed(2)}); senders predicted ${record.comparison.senders.predicted ? 'different' : 'alike'}, measured ${record.comparison.senders.measured ? 'different' : 'alike'}`)
     console.log(`   note: ${record.note}`)

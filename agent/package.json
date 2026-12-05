@@ -4,12 +4,13 @@
   "type": "module",
   "scripts": {
     "contracts": "tsx src/contracts.ts",
+    "fork": "tsx src/fork.ts",
     "fork:deploy": "tsx src/contracts.ts --fork",
     "scan": "tsx src/scan.ts",
     "prescreen": "forge build --root probe-helper --quiet && tsx src/prescreen.ts",
     "report": "tsx src/report.ts",
     "feed": "tsx src/feed.ts",
-    "agent": "tsx src/agent.ts",
+    "agent": "forge build --root probe-helper --quiet && tsx src/agent.ts",
     "check": "tsc --noEmit"
   },
   "dependencies": {

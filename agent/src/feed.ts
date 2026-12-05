@@ -17,6 +17,8 @@ export type FeedDirection = {
   quoterOut: string | null
   routerOut: string | null
   freshOut: string | null
+  // Output per sender path the pre-screen tried (UniversalRouter and a fresh address from two origins each, and the 0x Settlers); null where the hook refused it.
+  paths: Record<string, string | null>
   // Gap of the completing sender paths to the hookless re-run, in bps; null when none completed or the re-run returned zero.
   gapBps: number | null
   // Which callers the hook refused on this state, and with what.
@@ -36,9 +38,17 @@ export type FeedProbe = {
   probeId: number | null
   actualOut: string | null
   coreOut: string | null
+  // Output tokens that reached the prober; below actualOut when the token charges on transfer.
+  deliveredOut: string | null
   takeBps: number | null
   flags: string[]
   refusedPaths: string[]
+  // ProbeVerifier.pathFailures as stored: bit 1 V4Quoter, 2 UniversalRouter, 4 fresh proxy.
+  pathFailures: number | null
+  // Who made the real swap: UniversalRouter only when the hook refused the fresh proxy.
+  realPath: 'fresh proxy' | 'UniversalRouter' | null
+  // Dry runs only: Base-native tokens replaced by a plain ERC-20 on the local fork.
+  forkStandIns: Address[]
   hypothesis: { from: 'llm' | 'baseline'; expectedTakeBps: number; treatsSendersDifferently: boolean; result: string | null }
   note: string
 }
@@ -91,6 +101,7 @@ function direction(result: DirectionResult): FeedDirection {
     quoterOut: result.quoter.ok ? result.quoter.out : null,
     routerOut: out('UniversalRouter'),
     freshOut: out('fresh address'),
+    paths: Object.fromEntries(result.paths.map(path => [path.path, path.result.ok ? path.result.out : null])),
     gapBps: gaps.length ? gaps.reduce((a, b) => Math.abs(b) > Math.abs(a) ? b : a) : null,
     refused: [...new Set([...(result.quoter.ok ? [] : ['V4Quoter']), ...refusedPaths.map(path => label(path.path))])],
     refusalReason: reasons.length ? reasons.join(' / ') : result.quoter.ok ? null : result.quoter.reason,
@@ -111,7 +122,9 @@ function probe(record: ProbeRecord): FeedProbe {
     mode: record.mode, time: record.time, outcome: record.outcome, zeroForOne: record.zeroForOne, amountIn: record.amountIn, usd: record.usd,
     txHash: verdict?.txHash ?? null, blockNumber: verdict?.verdict.blockNumber ?? null, probeId: verdict?.verdict.probeId ?? null,
     actualOut: verdict?.verdict.actualOut ?? null, coreOut: verdict?.verdict.coreOut ?? null, takeBps: verdict?.takeBpsExact ?? null,
-    flags: verdict?.flags ?? [], refusedPaths: verdict?.refusedPaths ?? [],
+    deliveredOut: verdict?.deliveredOut ?? null, flags: verdict?.flags ?? [], refusedPaths: verdict?.refusedPaths ?? [],
+    pathFailures: verdict?.pathFailures ?? null, realPath: verdict?.realPath ?? null,
+    forkStandIns: record.forkStandIns?.map(entry => entry.token) ?? [],
     hypothesis: {
       from: record.hypothesis.from, expectedTakeBps: record.hypothesis.prediction.expectedTakeBps,
       treatsSendersDifferently: record.hypothesis.prediction.treatsSendersDifferently, result: verdict?.comparison.result ?? null,

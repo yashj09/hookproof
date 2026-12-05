@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdir, readFile, rm, symlink } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
@@ -9,21 +9,18 @@ import { cache, writeJson } from './data.js'
 const run = promisify(execFile)
 const repo = fileURLToPath(new URL('../../', import.meta.url))
 
-// A copy of the committed contracts, so a build never reads or writes the contracts lane's working tree.
-export const contractsRoot = join(cache, 'contracts-head')
+// Builds read contracts/ in place; every forge output is redirected into the agent's own cache.
+export const contractsRoot = join(repo, 'contracts')
 export const forgeOut = join(cache, 'forge-out')
 export const forgeBroadcast = join(cache, 'forge-broadcast')
 
 export const forgeDirs = ['--root', contractsRoot, '--out', forgeOut, '--cache-path', join(cache, 'forge-cache')]
 
 export async function buildContracts(): Promise<string> {
-  await rm(contractsRoot, { recursive: true, force: true })
-  await mkdir(contractsRoot, { recursive: true })
   const { stdout: commit } = await run('git', ['-C', repo, 'rev-parse', '--short', 'HEAD'])
-  await run('sh', ['-c', 'git -C "$0" archive HEAD:contracts foundry.toml src script | tar -x -C "$1"', repo, contractsRoot])
-  await symlink(join(repo, 'contracts', 'lib'), join(contractsRoot, 'lib'))
+  const { stdout: dirty } = await run('git', ['-C', repo, 'status', '--porcelain', '--', 'contracts/src', 'contracts/script'])
   await run('forge', ['build', ...forgeDirs, '--skip', 'test', '--quiet'], { maxBuffer: 64 << 20 })
-  return commit.trim()
+  return commit.trim() + (dirty.trim() ? ' with uncommitted changes' : '')
 }
 
 type Artifact = { abi: Abi; deployedBytecode: { object: Hex } }
