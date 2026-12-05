@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ArrowUpRight } from "lucide-react";
 import { formatUnits, getAddress, isAddress, zeroAddress, type Address } from "viem";
+import { buttonVariants } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
@@ -134,13 +135,18 @@ export default async function HookPage({ params }: { params: Promise<{ address: 
           ) : (
             <ul className="divide-y">
               {pools.map(({ poolId, key }) => (
-                <li key={poolId} className="space-y-1 py-3 first:pt-0 last:pb-0">
-                  <div className="font-mono text-xs break-all">{poolId}</div>
-                  <div className="text-sm text-muted-foreground">
-                    <span title={key.currency0}>{key.currency0 === zeroAddress ? "ETH" : shortAddress(key.currency0)}</span>
-                    {" / "}
-                    <span title={key.currency1}>{key.currency1 === zeroAddress ? "ETH" : shortAddress(key.currency1)}</span>
+                <li key={poolId} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
+                  <div className="min-w-0 space-y-1">
+                    <div className="font-mono text-xs break-all">{poolId}</div>
+                    <div className="text-sm text-muted-foreground">
+                      <span title={key.currency0}>{key.currency0 === zeroAddress ? "ETH" : shortAddress(key.currency0)}</span>
+                      {" / "}
+                      <span title={key.currency1}>{key.currency1 === zeroAddress ? "ETH" : shortAddress(key.currency1)}</span>
+                    </div>
                   </div>
+                  <Link href={{ pathname: "/swap", query: key }} className={buttonVariants({ variant: "outline", size: "sm" })}>
+                    Swap with a take limit
+                  </Link>
                 </li>
               ))}
             </ul>

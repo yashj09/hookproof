@@ -23,6 +23,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             <nav aria-label="Main" className="flex gap-4 text-sm font-medium sm:gap-7">
               <Link href="/" className="text-muted-foreground hover:text-foreground">Wallet lookup</Link>
               <Link href="/hooks" className="text-muted-foreground hover:text-foreground">Hooks</Link>
+              <Link href="/swap" className="text-muted-foreground hover:text-foreground">Swap</Link>
             </nav>
           </div>
         </header>

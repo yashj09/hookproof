@@ -1,0 +1,5 @@
+packageExtensions:
+  "@wagmi/connectors@8.2.5":
+    peerDependenciesMeta:
+      "@walletconnect/ethereum-provider":
+        optional: true

@@ -22,7 +22,7 @@ const slot0Abi = parseAbi([
 const positionManagerAbi = parseAbi([
   "function poolKeys(bytes25 poolId) view returns (address currency0, address currency1, uint24 fee, int24 tickSpacing, address hooks)",
 ]);
-const poolKeyParameters = parseAbiParameters("address, address, uint24, int24, address");
+export const poolKeyParameters = parseAbiParameters("address, address, uint24, int24, address");
 
 export type PoolKey = {
   currency0: Address;
