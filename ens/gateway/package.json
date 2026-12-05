@@ -1,0 +1,16 @@
+{
+  "name": "@hookproof/ens-gateway",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "tsc --noEmit",
+    "test": "node --experimental-strip-types --test e2e.test.ts"
+  },
+  "dependencies": {
+    "viem": "^2.54.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.3"
+  }
+}
