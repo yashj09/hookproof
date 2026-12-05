@@ -1,0 +1,16 @@
+# Lane A2: CoreSim in the pre-screen, and the probe agent
+
+Folder: `agent/`. Read specs/lane-common.md, specs/interfaces.md, specs/hookproof-v2.md, the committed agent code and `agent/data/spike-report.md`.
+
+Base note from lane A: Base blocks are now ~0.2 s apart (since early November 2026). Always derive block windows from timestamps.
+
+1. **CoreSim in the pre-screen.** Add the hookless counterfactual to every pre-screen direction: `eth_call` `CoreSimLens.simulate` with its runtime bytecode (from `contracts/out/CoreSimLens.sol/CoreSimLens.json`, `deployedBytecode.object`) injected by state override at `0x00000000000000000000000000000000C0DE51A1`, at the same block. Record `coreOut` and, for every completing path, `gapBps = (coreOut - pathOut) * 10000 / coreOut`. Re-run the pre-screen on the top 40 pools and the 9 flagged ELEVATE pools, and add a section to `spike-report.md`: for router-only pools, does the UniversalRouter path deliver less than the exact hookless re-run, and by how much? Also report the distribution of gaps across all 40 pools. Change the `prescreen.quoterOut` type to `string | null` in `specs/interfaces.md`? No: write that proposal in your report; do not edit specs.
+2. **The probe agent** (`src/agent.ts`, `pnpm agent`). A loop that:
+   - takes candidates from `hooked-pools.json` plus the pre-screen, and ranks them by routed flow, pre-screen anomalies (gap, refusals, quoter disagreement) and time since last probe;
+   - **forms a hypothesis before spending:** fetch the hook's verified source if Basescan's public page or Sourcify (`https://sourcify.dev/server/files/any/8453/<address>`) has it, and ask an LLM (Anthropic API, model `claude-sonnet-5-5`, key from env `ANTHROPIC_API_KEY`; skip this step with a logged reason when the key is unset) to predict, from the source and the pre-screen numbers, which hook permissions act on swaps, whether it treats senders differently, and the expected take in bps, as structured JSON; store it;
+   - picks a probe size inside a per-probe and a total USD budget (env `PROBE_MAX_USD`, `PROBE_BUDGET_USD`, defaults 3 and 50) using the pool's input token price from the pre-screen and only pools whose input side is ETH or USDC;
+   - calls `ProbeVerifier.probe` from the prober account (`PROBER_PRIVATE_KEY` from env, `PROBE_VERIFIER_ADDRESS` from env) and records the verdict, the hypothesis and whether the measurement confirmed or refuted it (`agent/data/probes.jsonl`);
+   - writes a plain-English note per verdict (measured wording; never "malicious");
+   - has `--dry-run` that runs everything against a local anvil fork of Base where the orchestrator has deployed the contracts (accept `--rpc` and the addresses as flags), never against mainnet unless `--live` is passed.
+   Do not send any mainnet transaction yourself. Prove the loop end to end with `--dry-run` on an anvil fork: deploy the contracts there with `contracts/script/Deploy.s.sol` (anvil only, its default funded dev account), run 3 probes including one ELEVATE pool, and paste the output.
+3. **Web feed.** Write `agent/data/web-feed.json`: the top 200 hooked pools with routed flow, pre-screen outcome, coreOut gap, refusal pattern, and latest probe if any, for the web leaderboard. Keep it under 500 KB.
