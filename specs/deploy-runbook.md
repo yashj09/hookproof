@@ -15,7 +15,7 @@ Keys go into the gitignored repo-root `.env` through the secret prompt, never in
 
 ```sh
 cd contracts
-forge script script/Deploy.s.sol:Deploy --rpc-url base --private-key $PROBER_PRIVATE_KEY --broadcast \
+forge script script/Deploy.s.sol:Deploy --rpc-url ${BASE_RPC_URL:-https://mainnet.base.org} --private-key $PROBER_PRIVATE_KEY --broadcast \
   --verify --verifier sourcify
 ```
 
