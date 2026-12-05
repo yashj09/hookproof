@@ -15,7 +15,22 @@ import { baseReader, type BaseClient } from "@/lib/chain";
 import { readCoreTake } from "@/lib/coresim";
 import { poolManager, readPoolKey, swapEvent, type PoolKey } from "@/lib/pool-manager";
 
-const scanBlocks = 302_400n;
+const sampleBlocks = 100_000n;
+let blockRate: { perHour: bigint; at: bigint } | undefined;
+
+async function blocksPerHour(client: BaseClient, toBlock: bigint) {
+  if (blockRate && toBlock - blockRate.at < sampleBlocks) return blockRate.perHour;
+  const span = toBlock < sampleBlocks ? toBlock : sampleBlocks;
+  const [latest, earlier] = await Promise.all([
+    client.getBlock({ blockNumber: toBlock }),
+    client.getBlock({ blockNumber: toBlock - span }),
+  ]);
+  const perHour = (span * 3_600n) / (latest.timestamp - earlier.timestamp);
+  blockRate = { perHour, at: toBlock };
+  return perHour;
+}
+const scanBucketBlocks = 30n;
+const maxCachedScans = 128;
 const maxChunkBlocks = 50_000n;
 const transferEvent = parseAbiItem("event Transfer(address indexed from, address indexed to, uint256 value)");
 
@@ -52,8 +67,8 @@ async function inBatches<Input, Output>(
   return outputs;
 }
 
-async function readWalletTransactions(client: BaseClient, address: Address) {
-  const toBlock = await client.getBlockNumber();
+async function readWalletTransactions(client: BaseClient, address: Address, hours: number, toBlock: bigint) {
+  const scanBlocks = (await blocksPerHour(client, toBlock)) * BigInt(hours);
   const fromBlock = toBlock >= scanBlocks ? toBlock - scanBlocks + 1n : 0n;
 
   const results = await Promise.all((["from", "to"] as const).map(async (direction) => {
@@ -85,7 +100,7 @@ async function readWalletTransactions(client: BaseClient, address: Address) {
           !/block range|range.{0,40}(?:blocks|limit)|too many (?:logs|results)|response size|query returned more/i.test(details)) {
           throw error;
         }
-        const limit = details.match(/(?:maximum|limit of|up to) (\d+) blocks?/i)?.[1];
+        const limit = details.match(/(?:maximum|limit of|limited to|up to) (\d+) blocks?/i)?.[1];
         const smaller = limit ? BigInt(limit) : 0n;
         chunkBlocks = smaller > 0n && smaller < chunkBlocks ? smaller : chunkBlocks / 2n;
         parallelChunks = 1;
@@ -180,11 +195,32 @@ async function readHookedSwaps(client: BaseClient, hashes: Hash[], address: Addr
   });
 }
 
-export async function readWallet(address: Address) {
+export type WalletWindow = 6 | 24 | 72;
+
+async function scanWallet(client: BaseClient, address: Address, hours: WalletWindow, latestBlock: bigint) {
+  const { fromBlock, toBlock, hashes } = await readWalletTransactions(client, address, hours, latestBlock);
+  return { status: "ready" as const, fromBlock, toBlock, swaps: await readHookedSwaps(client, hashes, address) };
+}
+
+const scans = new Map<string, ReturnType<typeof scanWallet>>();
+
+export async function readWallet(address: Address, hours: WalletWindow = 6) {
   try {
     const client = await baseReader();
-    const { fromBlock, toBlock, hashes } = await readWalletTransactions(client, address);
-    return { status: "ready" as const, fromBlock, toBlock, swaps: await readHookedSwaps(client, hashes, address) };
+    const latestBlock = await client.getBlockNumber();
+    const key = `${address.toLowerCase()}:${hours}:${latestBlock / scanBucketBlocks}`;
+    const cached = scans.get(key);
+    if (cached) return await cached;
+
+    const scan = scanWallet(client, address, hours, latestBlock);
+    scans.set(key, scan);
+    if (scans.size > maxCachedScans) scans.delete(scans.keys().next().value!);
+    try {
+      return await scan;
+    } catch (error) {
+      if (scans.get(key) === scan) scans.delete(key);
+      throw error;
+    }
   } catch {
     return { status: "unavailable" as const };
   }

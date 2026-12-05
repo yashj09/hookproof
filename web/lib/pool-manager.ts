@@ -1,10 +1,11 @@
 import "server-only";
 
-import { parseAbi, parseAbiItem, type Address, type Hash } from "viem";
+import { encodeAbiParameters, keccak256, parseAbi, parseAbiItem, parseAbiParameters, slice, type Address, type Hash } from "viem";
 import type { BaseClient } from "@/lib/chain";
 
 export const poolManager = "0x498581fF718922c3f8e6A244956aF099B2652b2b";
 const stateView = "0xa3c0c9b65bad0b08107aa264b0f3db444b867a71";
+const positionManager = "0x7c5f5a4bbd8fd63184577525326123b519429bdc";
 
 export const swapEvent = parseAbiItem(
   "event Swap(bytes32 indexed id, address indexed sender, int128 amount0, int128 amount1, uint160 sqrtPriceX96, uint128 liquidity, int24 tick, uint24 fee)",
@@ -18,6 +19,11 @@ const slot0Abi = parseAbi([
   "function getSlot0(bytes32 poolId) view returns (uint160 sqrtPriceX96, int24 tick, uint24 protocolFee, uint24 lpFee)",
 ]);
 
+const positionManagerAbi = parseAbi([
+  "function poolKeys(bytes25 poolId) view returns (address currency0, address currency1, uint24 fee, int24 tickSpacing, address hooks)",
+]);
+const poolKeyParameters = parseAbiParameters("address, address, uint24, int24, address");
+
 export type PoolKey = {
   currency0: Address;
   currency1: Address;
@@ -27,6 +33,15 @@ export type PoolKey = {
 };
 
 export async function readPoolKey(client: BaseClient, id: Hash, swapBlock: bigint): Promise<PoolKey> {
+  const key = await client.readContract({
+    address: positionManager, abi: positionManagerAbi, functionName: "poolKeys", args: [slice(id, 0, 25)],
+  }).catch(() => null);
+  // PositionManager indexes by a truncated ID. Check the full ID before using its key.
+  if (key && keccak256(encodeAbiParameters(poolKeyParameters, key)) === id) {
+    const [currency0, currency1, fee, tickSpacing, hooks] = key;
+    return { currency0, currency1, fee, tickSpacing, hooks };
+  }
+
   const query = (fromBlock: bigint, toBlock: bigint) =>
     client.getLogs({
       address: poolManager, event: initializeEvent, args: { id }, fromBlock, toBlock, strict: true,

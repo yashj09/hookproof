@@ -5,13 +5,14 @@ import { ArrowLeft, ArrowUpRight, Database, Wallet } from "lucide-react";
 import { formatUnits, getAddress, isAddress, type Address } from "viem";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
 import { numberFormat, shortAddress } from "@/lib/format";
-import { readWallet, tokenAmount } from "@/lib/wallet";
+import { readWallet, tokenAmount, type WalletWindow } from "@/lib/wallet";
 import WalletSkeleton from "./wallet-skeleton";
 
 export const metadata = { title: "Wallet swaps" };
@@ -25,6 +26,12 @@ const takeLabels = {
   pending: "Pending",
   unavailable: "Unavailable",
 };
+
+const windows = [
+  { hours: 6, label: "6 hours" },
+  { hours: 24, label: "24 hours" },
+  { hours: 72, label: "3 days" },
+] as const;
 
 function Replay({ swap }: { swap: WalletSwap }) {
   const { take, earlierSwap, walletLegs } = swap;
@@ -51,10 +58,14 @@ function Replay({ swap }: { swap: WalletSwap }) {
   );
 }
 
-export default async function WalletPage({ params }: { params: Promise<{ address: string }> }) {
-  const { address } = await params;
+export default async function WalletPage({ params, searchParams }: {
+  params: Promise<{ address: string }>;
+  searchParams: Promise<{ hours?: string | string[] }>;
+}) {
+  const [{ address }, { hours }] = await Promise.all([params, searchParams]);
   if (!isAddress(address)) notFound();
   const wallet = getAddress(address);
+  const window = windows.find((option) => String(option.hours) === hours) ?? windows[0];
 
   return (
     <div className="mx-auto max-w-6xl px-5 py-10 sm:px-8 sm:py-14">
@@ -68,15 +79,28 @@ export default async function WalletPage({ params }: { params: Promise<{ address
         <ArrowUpRight className="size-3.5" aria-hidden="true" />
       </a>
 
-      <Suspense fallback={<WalletSkeleton />}>
-        <WalletResults wallet={wallet} />
+      <div className="mt-8 flex flex-wrap items-center gap-3">
+        <p className="text-sm text-muted-foreground">Scan window</p>
+        <nav aria-label="Scan window" className="flex gap-2">
+          {windows.map((option) => (
+            <Button asChild key={option.hours} variant={option === window ? "default" : "outline"}>
+              <Link href={`/wallet/${wallet}?hours=${option.hours}`} aria-current={option === window ? "true" : undefined} prefetch={false}>
+                {option.label}
+              </Link>
+            </Button>
+          ))}
+        </nav>
+      </div>
+
+      <Suspense key={`${wallet}:${window.hours}`} fallback={<WalletSkeleton windowLabel={window.label} />}>
+        <WalletResults wallet={wallet} hours={window.hours} />
       </Suspense>
     </div>
   );
 }
 
-async function WalletResults({ wallet }: { wallet: Address }) {
-  const result = await readWallet(wallet);
+async function WalletResults({ wallet, hours }: { wallet: Address; hours: WalletWindow }) {
+  const result = await readWallet(wallet, hours);
   return (
     <div className="mt-8 space-y-4">
       {result.status === "unavailable" && (
@@ -89,7 +113,7 @@ async function WalletResults({ wallet }: { wallet: Address }) {
       {result.status === "ready" && (
         <>
           <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground">
-            Scanned ERC-20 transfers to and from this wallet in Base blocks {numberFormat.format(result.fromBlock)}–{numberFormat.format(result.toBlock)} (about 7 days).
+            Scanned ERC-20 transfers to and from this wallet in Base blocks {numberFormat.format(result.fromBlock)}–{numberFormat.format(result.toBlock)}.
             CoreSim compares the wallet’s net output with a hookless replay using its net input and the previous block’s pool state.
             Router fees, if any, are included in the gap.
           </p>

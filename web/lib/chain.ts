@@ -5,9 +5,9 @@ import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { parseEnv } from "node:util";
 import { createPublicClient, fallback, http } from "viem";
-import { base, mainnet } from "viem/chains";
+import { base, mainnet, sepolia } from "viem/chains";
 
-async function baseRpcUrl() {
+export async function baseRpcUrl() {
   if (process.env.BASE_RPC_URL) return process.env.BASE_RPC_URL;
 
   const input = createReadStream(resolve("..", ".env"), { encoding: "utf8" });
@@ -28,7 +28,10 @@ async function baseRpcUrl() {
 
 export async function baseReader() {
   const url = await baseRpcUrl();
-  const urls = url ? [url] : ["https://base-rpc.publicnode.com", "https://mainnet.base.org"];
+  const urls = url ? [url] : [
+    "https://base-rpc.publicnode.com",
+    "https://base.public.blockpi.network/v1/rpc/public",
+  ];
   return createPublicClient({
     chain: base,
     transport: fallback(
@@ -44,6 +47,16 @@ export function ethereumReader() {
   return createPublicClient({
     chain: mainnet,
     transport: http(process.env.ETH_RPC_URL || "https://ethereum-rpc.publicnode.com", {
+      timeout: 8_000,
+      retryCount: 1,
+    }),
+  });
+}
+
+export function sepoliaReader() {
+  return createPublicClient({
+    chain: sepolia,
+    transport: http(process.env.SEPOLIA_RPC_URL || "https://ethereum-sepolia-rpc.publicnode.com", {
       timeout: 8_000,
       retryCount: 1,
     }),
