@@ -9,7 +9,6 @@ import {
   isAddress,
   keccak256,
   parseAbi,
-  parseAbiItem,
   parseAbiParameters,
   zeroAddress,
   type Address,
@@ -18,11 +17,12 @@ import {
 } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 import { base, baseSepolia } from 'viem/chains'
+import { namehash, packetToBytes } from 'viem/ens'
+import { probedEvent, readAgentRecordWithBlock, type AgentAddresses, type AgentRecord } from './agents.ts'
 
 // Verdicts live on Base mainnet or, for the testnet demo, Base Sepolia.
 const verdictChain = process.env.HOOKPROOF_CHAIN_ID === String(baseSepolia.id) ? baseSepolia : base
-const defaultRpc = verdictChain === baseSepolia ? 'https://sepolia.base.org' : 'https://base-rpc.publicnode.com'
-import { namehash, packetToBytes } from 'viem/ens'
+const defaultRpc = verdictChain === baseSepolia ? 'https://base-sepolia-rpc.publicnode.com' : 'https://base-rpc.publicnode.com'
 
 const resolveAbi = parseAbi(['function resolve(bytes name, bytes data) view returns (bytes)'])
 const recordAbi = parseAbi([
@@ -35,10 +35,10 @@ const verifierAbi = parseAbi([
   'function latest(address hook) view returns (Verdict)',
   'function verdictCount(address hook) view returns (uint256)',
 ])
-const probedEvent = parseAbiItem(
-  'event Probed(address indexed hook, bytes32 indexed poolId, uint32 indexed probeId, address prober, uint8 flags, uint16 takeBps)',
-)
-const wildcardSuffix = packetToBytes('hookproof.eth')
+const rootName = 'hookproof.eth'
+const proberName = `prober.${rootName}`
+const rootPacket = packetToBytes(rootName)
+const proberPacket = packetToBytes(proberName)
 const provenanceAbi = parseAbiParameters('bytes record, uint64 baseBlock, address registry')
 const responseAbi = parseAbiParameters('bytes result, uint64 expires, bytes signature')
 const textAbi = parseAbiParameters('string')
@@ -47,24 +47,54 @@ const bytesAbi = parseAbiParameters('bytes')
 const verdictKeys = new Set([
   'hookproof.verdict', 'hookproof.takeBps', 'hookproof.flags', 'hookproof.probeTx', 'hookproof.baseBlock',
 ])
+const agentFields = new Map<string, keyof AgentRecord>([
+  ['hookproof.probes', 'probes'],
+  ['hookproof.slashesWon', 'slashesWon'],
+  ['hookproof.bountiesClaimed', 'bountiesClaimed'],
+  ['hookproof.bountyWei', 'bountyWei'],
+  ['hookproof.predictions', 'predictions'],
+  ['hookproof.meanErrorBps', 'meanErrorBps'],
+  ['hookproof.lastProbeBlock', 'lastProbeBlock'],
+])
 const agentContext = 'Hookproof Prober measures how Uniswap v4 hooks affect real swaps on Base. Use the web interface to inspect measured output versus a hookless re-run and check the underlying probe.'
 
 export type CcipRequest = { sender: string; data: Hex }
 type CcipResponse = { status: number; body: { data: Hex } }
 type GatewayConfig = {
-  client: Pick<PublicClient, 'getBlockNumber' | 'readContract' | 'getLogs'>
+  client: Pick<PublicClient, 'getBlockNumber' | 'readContract' | 'getLogs'> & Partial<Pick<PublicClient, 'chain'>>
   registry: Address
+  agentAddresses?: Omit<AgentAddresses, 'probeVerifier'>
   webUrl: string
   sign: (hash: Hex) => Promise<Hex>
   now?: () => number
 }
 
-function wildcardLabel(dnsName: Hex): string | undefined {
-  const bytes = fromHex(dnsName, 'bytes')
+function addressLabel(bytes: Uint8Array, suffix: Uint8Array): Address | undefined {
   const size = bytes[0]
-  if (!size || size > 63 || bytes.length !== 1 + size + wildcardSuffix.length) return
-  if (!wildcardSuffix.every((byte, index) => bytes[1 + size + index] === byte)) return
-  return String.fromCharCode(...bytes.subarray(1, 1 + size))
+  if (size !== 42 || bytes.length !== 1 + size + suffix.length) return
+  if (!suffix.every((byte, index) => bytes[1 + size + index] === byte)) return
+  const label = String.fromCharCode(...bytes.subarray(1, 1 + size))
+  if (/^0x[0-9a-f]{40}$/.test(label)) return label as Address
+}
+
+function resolvedName(dnsName: Hex) {
+  const bytes = fromHex(dnsName, 'bytes')
+  if (bytes.length === rootPacket.length && rootPacket.every((byte, index) => bytes[index] === byte)) {
+    return { name: rootName, kind: 'root' } as const
+  }
+  if (bytes.length === proberPacket.length && proberPacket.every((byte, index) => bytes[index] === byte)) {
+    return { name: proberName, kind: 'prober' } as const
+  }
+  const agent = addressLabel(bytes, proberPacket)
+  if (agent) return { name: `${agent}.${proberName}`, kind: 'agent', address: agent } as const
+  const hook = addressLabel(bytes, rootPacket)
+  if (hook) return { name: `${hook}.${rootName}`, kind: 'hook', address: hook } as const
+}
+
+function describeAgent(record: AgentRecord): string {
+  const lastProbe = record.lastProbeBlock === null ? '' : `, with the latest probe at Base block ${record.lastProbeBlock}`
+  const accuracy = record.meanErrorBps === null ? '' : ` at a mean error of ${record.meanErrorBps} bps`
+  return `This Hookproof prober recorded ${record.probes} probes${lastProbe}, won ${record.slashesWon} slashes, claimed ${record.bountiesClaimed} bounties totaling ${record.bountyWei} wei, and scored ${record.predictions} predictions${accuracy} (${record.within5Bps} within 5 bps).`
 }
 
 function probeJson(
@@ -132,29 +162,42 @@ function decodeRecord(data: Hex) {
 async function answer(config: GatewayConfig, name: Hex, data: Hex): Promise<[Hex, bigint]> {
   const record = decodeRecord(data)
   if (!record) return ['0x', 0n]
-  const label = wildcardLabel(name)
-  const hook = label && /^0x[0-9a-f]{40}$/.test(label) ? getAddress(label) : undefined
-  const isProber = label === 'prober'
-  const matchesNode = (isProber || hook !== undefined) && record.args[0] === namehash(`${label}.hookproof.eth`)
+  const parsed = resolvedName(name)
+  const target = parsed && record.args[0] === namehash(parsed.name) ? parsed : undefined
 
   if (record.functionName === 'addr') {
+    const address = target && 'address' in target ? target.address : undefined
     if (record.args.length === 1) {
-      return [encodeAbiParameters(addressAbi, [matchesNode ? hook ?? zeroAddress : zeroAddress]), 0n]
+      return [encodeAbiParameters(addressAbi, [address ?? zeroAddress]), 0n]
     }
     const coinType = record.args[1]
     const supported = coinType === 60n || coinType === 2147492101n
-    return [encodeAbiParameters(bytesAbi, [matchesNode && supported ? hook ?? '0x' : '0x']), 0n]
+    return [encodeAbiParameters(bytesAbi, [(supported && address) || '0x']), 0n]
   }
 
   const key = record.args[1]
   let value = ''
   let baseBlock = 0n
-  if (matchesNode && isProber) {
+  if ((target?.kind === 'root' || target?.kind === 'prober') && key === 'agent-endpoint[mcp]') {
+    value = new URL('/api/mcp', config.webUrl).href
+  } else if (target?.kind === 'prober') {
     if (key === 'agent-context') value = agentContext
     if (key === 'agent-endpoint[web]' || key === 'url') value = config.webUrl
-  } else if (matchesNode && hook) {
-    if (key === 'url') value = new URL(`/hook/${label}`, config.webUrl).href
-    if (verdictKeys.has(key)) ({ value, baseBlock } = await verdictRecord(config, hook, key))
+  } else if (target?.kind === 'hook') {
+    if (key === 'url') value = new URL(`/hook/${target.address}`, config.webUrl).href
+    if (verdictKeys.has(key)) ({ value, baseBlock } = await verdictRecord(config, getAddress(target.address), key))
+  } else if (target?.kind === 'agent') {
+    const field = agentFields.get(key)
+    if (key === 'url') value = new URL(`/agents/${target.address}`, config.webUrl).href
+    if (field || key === 'hookproof.record' || key === 'agent-context') {
+      const { record, blockNumber } = await readAgentRecordWithBlock(config.client, {
+        ...config.agentAddresses, probeVerifier: config.registry,
+      }, target.address)
+      baseBlock = blockNumber
+      if (field) value = String(record[field] ?? 0)
+      if (key === 'hookproof.record') value = JSON.stringify(record)
+      if (key === 'agent-context') value = describeAgent(record)
+    }
   }
   return [encodeAbiParameters(textAbi, [value]), baseBlock]
 }
@@ -185,9 +228,14 @@ export function createCcipHandler(config: GatewayConfig) {
   }
 }
 
+let verdictClient: { rpc: string; client: GatewayConfig['client'] } | undefined
+
 export async function handleCcipRequest(request: CcipRequest): Promise<CcipResponse> {
-  const { PROBE_VERIFIER_ADDRESS, GATEWAY_SIGNER_PRIVATE_KEY, HOOKPROOF_WEB_URL } = process.env
-  const BASE_RPC_URL = process.env.VERDICT_RPC_URL
+  const {
+    PROBE_VERIFIER_ADDRESS, GATEWAY_SIGNER_PRIVATE_KEY, HOOKPROOF_WEB_URL,
+    PROBE_BOUNTY_ADDRESS, PREDICTION_BOOK_ADDRESS, HOOK_BOND_ADDRESS,
+    VERDICT_RPC_URL, BASE_RPC_URL,
+  } = process.env
   if (!PROBE_VERIFIER_ADDRESS || !GATEWAY_SIGNER_PRIVATE_KEY || !HOOKPROOF_WEB_URL) {
     return { status: 503, body: { data: '0x' } }
   }
@@ -197,9 +245,18 @@ export async function handleCcipRequest(request: CcipRequest): Promise<CcipRespo
       return { status: 503, body: { data: '0x' } }
     }
     const account = privateKeyToAccount(GATEWAY_SIGNER_PRIVATE_KEY as Hex)
+    const rpc = VERDICT_RPC_URL || BASE_RPC_URL || defaultRpc
+    if (verdictClient?.rpc !== rpc) {
+      verdictClient = { rpc, client: createPublicClient({ chain: verdictChain, transport: http(rpc) }) }
+    }
     return createCcipHandler({
-      client: createPublicClient({ chain: verdictChain, transport: http(BASE_RPC_URL || defaultRpc) }),
+      client: verdictClient.client,
       registry: getAddress(PROBE_VERIFIER_ADDRESS),
+      agentAddresses: {
+        hookBond: HOOK_BOND_ADDRESS ? getAddress(HOOK_BOND_ADDRESS) : undefined,
+        probeBounty: PROBE_BOUNTY_ADDRESS ? getAddress(PROBE_BOUNTY_ADDRESS) : undefined,
+        predictionBook: PREDICTION_BOOK_ADDRESS ? getAddress(PREDICTION_BOOK_ADDRESS) : undefined,
+      },
       webUrl: webUrl.href,
       sign: (hash) => account.sign({ hash }),
     })(request)

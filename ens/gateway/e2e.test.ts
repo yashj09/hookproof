@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import {
   createPublicClient,
   createTestClient,
@@ -28,6 +29,7 @@ import {
 } from 'viem'
 import { base, sepolia } from 'viem/chains'
 import { namehash, packetToBytes } from 'viem/ens'
+import { listAgents, readAgentRecord, type AgentRecord } from './agents.ts'
 import { createCcipHandler, type CcipRequest } from './handler.ts'
 
 const registrar = '0xf633e7fc17e2bbe0d0965d18ec1821dcb754a3d3'
@@ -37,6 +39,9 @@ const deployer = '0x000000000000000000000000000000000000a11c'
 const owner = '0x0000000000000000000000000000000000000b0b'
 const hook = '0x0000000000000000000000000000000000000040'
 const hookName = `${hook}.hookproof.eth`
+const agentName = `${deployer}.prober.hookproof.eth`
+const unknownAgent = '0x0000000000000000000000000000000000000080'
+const unknownAgentName = `${unknownAgent}.prober.hookproof.eth`
 const webUrl = 'https://example.invalid/'
 const profileAbi = parseAbi([
   'function resolve(bytes name, bytes data) view returns (bytes)',
@@ -82,6 +87,12 @@ function textRequest(name: string, key: string): Hex {
     abi: profileAbi,
     functionName: 'text',
     args: [namehash(name), key],
+  }))
+}
+
+function addressRequest(name: string): Hex {
+  return resolveRequest(name, encodeFunctionData({
+    abi: profileAbi, functionName: 'addr', args: [namehash(name)],
   }))
 }
 
@@ -135,7 +146,7 @@ async function startAnvil(chain: typeof base | typeof sepolia, fork: string[] = 
 
 test('viem resolves Hookproof wildcard records through the Sepolia ENSv2 proxy', { timeout: 180_000 }, async (t) => {
   const forkBlock = process.env.SEPOLIA_FORK_BLOCK ?? '12276688'
-  const forkRpc = process.env.SEPOLIA_RPC_URL ?? 'https://ethereum-sepolia-rpc.publicnode.com'
+  const forkRpc = process.env.SEPOLIA_RPC_URL ?? 'https://sepolia.gateway.tenderly.co'
   const ens = await startAnvil(sepolia, ['--fork-url', forkRpc, '--fork-block-number', forkBlock])
   t.after(ens.stop)
   const baseStub = await startAnvil(base)
@@ -157,6 +168,52 @@ test('viem resolves Hookproof wildcard records through the Sepolia ENSv2 proxy',
   assert.equal(probe.status, 'success')
   assert.ok(probe.contractAddress)
   const probeRegistry = probe.contractAddress
+  const gatewayDir = fileURLToPath(new URL('./', import.meta.url))
+  const fixtureOut = mkdtempSync(fileURLToPath(new URL('./.fixture-out-', import.meta.url)))
+  t.after(() => rmSync(fixtureOut, { recursive: true, force: true }))
+  const statsBytecode = execFileSync('forge', [
+    'inspect', 'AgentStatsStub', 'bytecode',
+    '--root', gatewayDir, '--contracts', 'fixtures', '--out', fixtureOut,
+    '--use', '0.8.26', '--no-cache',
+  ], { cwd: gatewayDir, encoding: 'utf8' }).trim() as Hex
+  const statsDeployment = await baseStub.wallet.deployContract({
+    account: deployer,
+    abi: parseAbi(['constructor(address slashOnly)']),
+    bytecode: statsBytecode,
+    args: [owner],
+  })
+  const stats = await baseStub.client.waitForTransactionReceipt({ hash: statsDeployment })
+  assert.equal(stats.status, 'success', 'agent stats fixture deployment')
+  assert.ok(stats.contractAddress)
+  const agentAddresses = {
+    hookBond: stats.contractAddress,
+    probeBounty: stats.contractAddress,
+    predictionBook: stats.contractAddress,
+  }
+  const expectedAgent: AgentRecord = {
+    address: deployer,
+    ensName: agentName,
+    probes: 1,
+    slashesWon: 1,
+    bountiesClaimed: 2,
+    bountyWei: '3000000000000000000',
+    predictions: 2,
+    meanErrorBps: 7.5,
+    within5Bps: 1,
+    lastProbeBlock: Number(probe.blockNumber),
+  }
+  const expectedUnknown: AgentRecord = {
+    address: unknownAgent,
+    ensName: unknownAgentName,
+    probes: 0,
+    slashesWon: 0,
+    bountiesClaimed: 0,
+    bountyWei: '0',
+    predictions: 0,
+    meanErrorBps: null,
+    within5Bps: 0,
+    lastProbeBlock: null,
+  }
 
   let handle: ReturnType<typeof createCcipHandler>
   const server = createServer(async (request, response) => {
@@ -213,19 +270,29 @@ test('viem resolves Hookproof wildcard records through the Sepolia ENSv2 proxy',
   await ens.control.impersonateAccount({ address: nameOwner })
   console.log(`Sepolia fork block ${forkBlock}, registered hookproof.eth token ${tokenId}`)
 
-  const config = { client: baseStub.client, registry: probeRegistry, webUrl }
+  const config = { client: baseStub.client, registry: probeRegistry, webUrl, agentAddresses }
   const resolver = readArtifact('HookproofResolver')
+  const mcpUrl = new URL('/api/mcp', webUrl).href
   const records = [
     [hookName, 'hookproof.takeBps', '185', probe.blockNumber],
     [hookName, 'hookproof.probeTx', deployment, probe.blockNumber],
     ['prober.hookproof.eth', 'agent-endpoint[web]', webUrl, 0n],
+    ['prober.hookproof.eth', 'agent-endpoint[mcp]', mcpUrl, 0n],
+    ['hookproof.eth', 'agent-endpoint[mcp]', mcpUrl, 0n],
+    [agentName, 'hookproof.record', JSON.stringify(expectedAgent), stats.blockNumber],
+    [agentName, 'url', new URL(`/agents/${deployer}`, webUrl).href, 0n],
+    [unknownAgentName, 'hookproof.record', JSON.stringify(expectedUnknown), stats.blockNumber],
+    [agentName, null, deployer, 0n],
+    [unknownAgentName, null, unknownAgent, 0n],
   ] as const
   for (const [name, key, expected, baseBlock] of records) {
     const nonce = await ens.client.getTransactionCount({ address: deployer })
     const target = getContractAddress({ from: deployer, nonce: BigInt(nonce) })
     const now = (await ens.client.getBlock()).timestamp
-    const request = textRequest(name, key)
-    const record = encodeAbiParameters(textAbi, [expected])
+    const request = key === null ? addressRequest(name) : textRequest(name, key)
+    const record = key === null
+      ? encodeAbiParameters(parseAbiParameters('address'), [expected])
+      : encodeAbiParameters(textAbi, [expected])
     const result = encodeAbiParameters(provenanceAbi, [record, baseBlock, probeRegistry])
     const hash = keccak256(encodePacked(
       ['bytes2', 'address', 'uint64', 'bytes32', 'bytes32'],
@@ -253,10 +320,12 @@ test('viem resolves Hookproof wildcard records through the Sepolia ENSv2 proxy',
         return signature
       },
     })
-    const resolved = await ens.client.getEnsText({ name, key, strict: true })
+    const resolved = key === null
+      ? (await ens.client.getEnsAddress({ name, strict: true }))?.toLowerCase()
+      : await ens.client.getEnsText({ name, key, strict: true })
     assert.equal(gatewayCalls, 1, 'viem called the HTTP gateway')
-    assert.equal(resolved, expected, key)
-    console.log(`${name} ${key} = ${resolved}`)
+    assert.equal(resolved, expected, key ?? 'addr')
+    console.log(`${name} ${key ?? 'addr'} = ${resolved}`)
   }
 
   handle = createCcipHandler({ ...config, sign: async () => signature })
@@ -288,4 +357,41 @@ test('viem resolves Hookproof wildcard records through the Sepolia ENSv2 proxy',
   })))
   assert.equal(decodeAbiParameters(parseAbiParameters('address'), address)[0], hook)
   console.log('Gateway verified verdict JSON, Base provenance, unknown and malformed names, unsupported profiles, and addr')
+
+  const agentText = {
+    'hookproof.probes': '1',
+    'hookproof.slashesWon': '1',
+    'hookproof.bountiesClaimed': '2',
+    'hookproof.bountyWei': '3000000000000000000',
+    'hookproof.predictions': '2',
+    'hookproof.meanErrorBps': '7.5',
+    'hookproof.lastProbeBlock': probe.blockNumber.toString(),
+  }
+  for (const [key, expected] of Object.entries(agentText)) {
+    const [known, knownBlock] = await gatewayRecord(textRequest(agentName, key))
+    assert.equal(decodeAbiParameters(textAbi, known)[0], expected, key)
+    assert.equal(knownBlock, stats.blockNumber, `${key} is read at the signed snapshot block`)
+    const [unknown] = await gatewayRecord(textRequest(unknownAgentName, key))
+    assert.equal(decodeAbiParameters(textAbi, unknown)[0], '0', `unknown agent ${key}`)
+  }
+  const [context] = await gatewayRecord(textRequest(agentName, 'agent-context'))
+  assert.match(decodeAbiParameters(textAbi, context)[0], /2 predictions at a mean error of 7\.5 bps \(1 within 5 bps\)/)
+  const [badNode] = await gatewayRecord(resolveRequest(agentName, encodeFunctionData({
+    abi: profileAbi, functionName: 'addr', args: [namehash(unknownAgentName)],
+  })))
+  assert.equal(decodeAbiParameters(parseAbiParameters('address'), badNode)[0], zeroAddress, 'agent DNS name must match the requested node')
+  const agents = await listAgents(baseStub.client, { probeVerifier: probeRegistry, ...agentAddresses })
+  assert.deepEqual(agents, [expectedAgent], 'only addresses with Probed events appear in the agent list')
+  const withoutOptionalContracts = await readAgentRecord(baseStub.client, {
+    probeVerifier: probeRegistry, hookBond: stats.contractAddress,
+  }, getAddress(deployer))
+  assert.deepEqual(withoutOptionalContracts, {
+    ...expectedAgent,
+    bountiesClaimed: 0,
+    bountyWei: '0',
+    predictions: 0,
+    meanErrorBps: null,
+    within5Bps: 0,
+  }, 'optional contract addresses leave bounty and prediction fields at their defaults')
+  console.log('Gateway verified agent text fields, agent context, node binding, listAgents, and optional contract defaults')
 })
