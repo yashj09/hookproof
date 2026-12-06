@@ -9,7 +9,22 @@ Half of all swaps into hooked v4 pools on Base arrive through UniversalRouter on
 
 Anyone can check their own past swaps, swap with a take limit that reverts if a hook takes more, bond a hook's honesty, and resolve any hook's latest verdict as `<hook>.hookproof.eth`.
 
-Built from scratch at ETHGlobal Agentic Markets (December 2026), Building from Scratch track. Live demo: https://hookproof-three.vercel.app. Contracts on Base: _added at deploy_.
+Built from scratch at ETHGlobal Agentic Markets (December 2026), Building from Scratch track. Live demo: https://hookproof-three.vercel.app. Contracts run on Base Sepolia (below); the findings are read-only measurements of Base mainnet.
+
+## Deployed (testnet demo)
+
+Base Sepolia (chain 84532):
+
+| Contract | Address |
+|---|---|
+| ProbeVerifier | `0x9fACA60275ad25DD4d16059BD5579f6F9971177D` |
+| HookBond | `0xDD1877C45f1C475e185fE9C801fC6Aa1921A83C1` |
+| CheckedSwap | `0xBbaf68caE67e5Bc41D1777d081E11904ab51ED77` |
+| CoreSimLens | `0xcB78a080Df2420CE94339eFFbCfcF3A3C7Ed775F` |
+
+The demo uses four hooks we deployed ourselves, with known behaviour, each with one pool of two test tokens (`contracts/deployments/base-sepolia.json`). Four probe transactions recorded these verdicts: honest hook 0%, fee taker 3.00% (bond slashed), router-only hook 0% through UniversalRouter after a fresh address was refused, sender-dependent hook 2.00% for a fresh address and 0% for UniversalRouter (bond slashed). See them live at https://hookproof-three.vercel.app/demo. We have not probed third-party hooks with real funds; the Base mainnet numbers below come from `eth_call` simulations only.
+
+Sepolia ENSv2: `hookproof.eth`, resolver `0x1eD54613D2BB2249d1F79CAD2814e57477f854A5`. `<hook>.hookproof.eth` text records (`hookproof.takeBps`, `hookproof.verdict`, ...) and `prober.hookproof.eth` (ENSIP-26 records) resolve through the gateway at `/api/ccip`.
 
 ## What we found on Base (read-only measurements, block 66,478,756)
 
