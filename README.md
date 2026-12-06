@@ -9,7 +9,7 @@ Half of all swaps into hooked v4 pools on Base arrive through UniversalRouter on
 
 Anyone can check their own past swaps, swap with a take limit that reverts if a hook takes more, bond a hook's honesty, and resolve any hook's latest verdict as `<hook>.hookproof.eth`.
 
-Built from scratch at ETHGlobal Agentic Markets (December 2026), Building from Scratch track. Live demo: _added at deploy_. Contracts on Base: _added at deploy_.
+Built from scratch at ETHGlobal Agentic Markets (December 2026), Building from Scratch track. Live demo: https://hookproof-three.vercel.app. Contracts on Base: _added at deploy_.
 
 ## What we found on Base (read-only measurements, block 66,478,756)
 
