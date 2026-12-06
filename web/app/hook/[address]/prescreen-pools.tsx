@@ -1,9 +1,11 @@
 import Link from "next/link";
-import { buttonVariants } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { CopyHex } from "@/components/copy-hex";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
+import { Empty, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { numberFormat } from "@/lib/format";
 import { directionLabel, outcomeLabels, pathGapBps, poolTokens, type FeedDirection, type FeedPool } from "@/lib/web-feed";
 
@@ -19,32 +21,42 @@ function DirectionTable({ pool, direction }: { pool: FeedPool; direction: FeedDi
   ];
 
   return (
-    <div className="min-w-0 rounded-lg border">
-      <div className="space-y-1 border-b px-3 py-3">
-        <h4 className="font-medium">{label}</h4>
-        <p className="text-xs break-all text-muted-foreground">Input {numberFormat.format(BigInt(amountIn))} raw units</p>
-      </div>
-      <Table aria-label={label}>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Path</TableHead>
-            <TableHead className="text-right">Output</TableHead>
-            <TableHead className="text-right">Gap</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {rows.map(({ path, output, missing, gap }) => (
-            <TableRow key={path}>
-              <TableCell className="whitespace-normal">{path}</TableCell>
-              <TableCell className="text-right tabular-nums">
-                {output === null ? <span className="text-muted-foreground">{missing}</span> : numberFormat.format(BigInt(output))}
-              </TableCell>
-              <TableCell className="text-right tabular-nums">{gap === null ? "—" : `${numberFormat.format(gap)} bps`}</TableCell>
+    <Card size="sm" className="min-w-0">
+      <CardHeader>
+        <CardTitle><h4 className="wrap-anywhere">{label}</h4></CardTitle>
+        <CardDescription className="wrap-anywhere">Input {numberFormat.format(BigInt(amountIn))} raw units</CardDescription>
+      </CardHeader>
+      <CardContent className="px-0">
+        <Table aria-label={label}>
+          <TableHeader>
+            <TableRow>
+              <TableHead scope="col">Path</TableHead>
+              <TableHead scope="col" className="w-[55%] text-right sm:w-auto">Output<span className="sm:hidden"> / gap</span></TableHead>
+              <TableHead scope="col" className="hidden text-right sm:table-cell">Gap</TableHead>
             </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </div>
+          </TableHeader>
+          <TableBody>
+            {rows.map(({ path, output, missing, gap }) => {
+              const gapLabel = gap === null ? "—" : `${numberFormat.format(gap)} bps`;
+              return (
+                <TableRow key={path}>
+                  <TableCell className="whitespace-normal">{path}</TableCell>
+                  <TableCell className="text-right tabular-nums whitespace-normal">
+                    {output === null ? <span className="text-muted-foreground">{missing}</span> : (
+                      numberFormat.formatToParts(BigInt(output)).map(({ type, value }, index) =>
+                        type === "group" ? <span key={index}>{value}<wbr /></span> : value
+                      )
+                    )}
+                    <div className="text-muted-foreground sm:hidden">{gapLabel}</div>
+                  </TableCell>
+                  <TableCell className="hidden text-right tabular-nums sm:table-cell">{gapLabel}</TableCell>
+                </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
+      </CardContent>
+    </Card>
   );
 }
 
@@ -52,7 +64,7 @@ export function PrescreenPools({ pools }: { pools: FeedPool[] }) {
   if (pools.length === 0) return null;
 
   return (
-    <section aria-labelledby="prescreen-pools" className="space-y-4">
+    <section aria-labelledby="prescreen-pools" className="flex flex-col gap-4">
       <div>
         <h2 id="prescreen-pools" className="text-xl font-semibold">Pool pre-screen</h2>
         <p className="mt-1 text-sm text-muted-foreground">
@@ -64,18 +76,13 @@ export function PrescreenPools({ pools }: { pools: FeedPool[] }) {
         return (
           <Card id={`pool-${poolId}`} key={poolId} className="scroll-mt-6">
             <CardHeader>
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0 space-y-1">
-                  <CardTitle><h3>{poolTokens(pool).join(" / ")}</h3></CardTitle>
-                  <CardDescription className="break-all font-mono text-xs">{poolId}</CardDescription>
-                  {prescreen && (
-                    <CardDescription>Base block {numberFormat.format(prescreen.block)} · {outcomeLabels[prescreen.outcome]}</CardDescription>
-                  )}
-                </div>
-                <Link href={{ pathname: "/swap", query: key }} className={buttonVariants({ variant: "outline", size: "sm" })}>
-                  Swap with a take limit
-                </Link>
-              </div>
+              <CardTitle><h3 className="wrap-anywhere">{poolTokens(pool).join(" / ")}</h3></CardTitle>
+              <CardDescription>
+                <CopyHex value={poolId} label="pool ID" />
+              </CardDescription>
+              {prescreen && (
+                <CardDescription>Base block {numberFormat.format(prescreen.block)} · {outcomeLabels[prescreen.outcome]}</CardDescription>
+              )}
             </CardHeader>
             <CardContent>
               {prescreen?.directions.length ? (
@@ -85,9 +92,14 @@ export function PrescreenPools({ pools }: { pools: FeedPool[] }) {
                   ))}
                 </div>
               ) : (
-                <p className="text-muted-foreground">No pre-screen measurements for this pool.</p>
+                <Empty><EmptyHeader><EmptyTitle>No pre-screen measurements for this pool</EmptyTitle></EmptyHeader></Empty>
               )}
             </CardContent>
+            <CardFooter>
+              <Button asChild variant="outline">
+                <Link href={{ pathname: "/swap", query: key }}>Swap with a take limit</Link>
+              </Button>
+            </CardFooter>
           </Card>
         );
       })}

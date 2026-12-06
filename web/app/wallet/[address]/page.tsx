@@ -1,17 +1,18 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, ArrowUpRight, Database, Wallet } from "lucide-react";
+import { ArrowLeft, Database, Wallet } from "lucide-react";
 import { formatUnits, getAddress, isAddress, type Address } from "viem";
+import { CopyHex } from "@/components/copy-hex";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
-import { numberFormat, shortAddress } from "@/lib/format";
+import { numberFormat } from "@/lib/format";
 import { readWallet, tokenAmount, type WalletWindow } from "@/lib/wallet";
 import WalletSkeleton from "./wallet-skeleton";
 
@@ -38,7 +39,7 @@ function Replay({ swap }: { swap: WalletSwap }) {
   const inputToken = walletLegs?.zeroForOne ? swap.token0 : swap.token1;
   const outputToken = walletLegs?.zeroForOne ? swap.token1 : swap.token0;
   return (
-    <div className="space-y-1">
+    <div className="flex flex-col items-start gap-1">
       {walletLegs && (
         <div>Paid {tokenAmount(walletLegs.netInput, inputToken)} and received {tokenAmount(walletLegs.actualOutput, outputToken)}</div>
       )}
@@ -73,11 +74,9 @@ export default async function WalletPage({ params, searchParams }: {
         <ArrowLeft className="size-4" aria-hidden="true" /> Check another wallet
       </Link>
       <h1 className="text-4xl font-semibold tracking-tight">Wallet swaps</h1>
-      <a href={`https://basescan.org/address/${wallet}`} className="mt-3 inline-flex items-center gap-1.5 font-mono text-xs text-primary hover:underline sm:text-sm" title={wallet}>
-        <span className="sm:hidden">{shortAddress(wallet)}</span>
-        <span className="hidden sm:inline">{wallet}</span>
-        <ArrowUpRight className="size-3.5" aria-hidden="true" />
-      </a>
+      <div className="mt-3">
+        <CopyHex label="wallet address" value={wallet} href={`https://basescan.org/address/${wallet}`} />
+      </div>
 
       <div className="mt-8 flex flex-wrap items-center gap-3">
         <p className="text-sm text-muted-foreground">Scan window</p>
@@ -102,7 +101,7 @@ export default async function WalletPage({ params, searchParams }: {
 async function WalletResults({ wallet, hours }: { wallet: Address; hours: WalletWindow }) {
   const result = await readWallet(wallet, hours);
   return (
-    <div className="mt-8 space-y-4">
+    <div className="mt-8 flex flex-col gap-4">
       {result.status === "unavailable" && (
         <Alert variant="destructive">
           <Database aria-hidden="true" />
@@ -119,56 +118,58 @@ async function WalletResults({ wallet, hours }: { wallet: Address; hours: Wallet
           </p>
           {result.swaps.length === 0 ? (
             <Card>
-              <Empty>
-                <EmptyHeader>
-                  <EmptyMedia variant="icon"><Wallet aria-hidden="true" /></EmptyMedia>
-                  <EmptyTitle>No hooked swaps found</EmptyTitle>
-                  <EmptyDescription>None of the checked transactions emitted a swap through a hooked Uniswap v4 pool.</EmptyDescription>
-                </EmptyHeader>
-              </Empty>
+              <CardContent>
+                <Empty>
+                  <EmptyHeader>
+                    <EmptyMedia variant="icon"><Wallet aria-hidden="true" /></EmptyMedia>
+                    <EmptyTitle>No hooked swaps found</EmptyTitle>
+                    <EmptyDescription>None of the checked transactions emitted a swap through a hooked Uniswap v4 pool.</EmptyDescription>
+                  </EmptyHeader>
+                </Empty>
+              </CardContent>
             </Card>
           ) : (
             <Card className="py-1">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Pool / hook</TableHead>
-                    <TableHead>PoolManager amounts</TableHead>
-                    <TableHead>CoreSim take</TableHead>
-                    <TableHead>Transaction</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {result.swaps.map((swap) => (
-                    <TableRow key={`${swap.transactionHash}:${swap.logIndex}`}>
-                      <TableCell>
-                        <div className="font-mono text-xs" title={swap.poolId}>{shortAddress(swap.poolId)}</div>
-                        <Link href={`/hook/${swap.key.hooks}`} title={swap.key.hooks} className="mt-1 inline-block font-mono text-xs text-primary hover:underline">
-                          {shortAddress(swap.key.hooks)}
-                        </Link>
-                      </TableCell>
-                      <TableCell className="tabular-nums">
-                        {([[swap.amount0, swap.token0], [swap.amount1, swap.token1]] as const).map(
-                          ([amount, token]) => (
-                            <div key={token.address} title={token.address}>
-                              {amount > 0n ? "+" : ""}{tokenAmount(amount, token)}
-                              {!token.symbol && <span className="ml-1 font-mono text-xs text-muted-foreground">{shortAddress(token.address)}</span>}
-                            </div>
-                          ),
-                        )}
-                      </TableCell>
-                      <TableCell><Replay swap={swap} /></TableCell>
-                      <TableCell>
-                        <a href={`https://basescan.org/tx/${swap.transactionHash}`} title={swap.transactionHash} className="inline-flex items-center gap-1 text-primary hover:underline">
-                          <span className="font-mono text-xs">{shortAddress(swap.transactionHash)}</span>
-                          <ArrowUpRight className="size-3.5" aria-hidden="true" />
-                        </a>
-                        <div className="mt-1 text-xs text-muted-foreground">Block {numberFormat.format(swap.blockNumber)}</div>
-                      </TableCell>
+              <CardContent className="flex flex-col gap-2 px-0">
+                <p id="wallet-scroll" className="px-4 pt-2 text-sm text-muted-foreground lg:sr-only">Scroll the table sideways for CoreSim measurements and transaction links.</p>
+                <Table aria-label="Hooked wallet swaps" scrollDescriptionId="wallet-scroll" className="min-w-[48rem]">
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead scope="col" className="pl-4">Pool / hook</TableHead>
+                      <TableHead scope="col">PoolManager amounts</TableHead>
+                      <TableHead scope="col">CoreSim take</TableHead>
+                      <TableHead scope="col">Transaction</TableHead>
                     </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+                  </TableHeader>
+                  <TableBody>
+                    {result.swaps.map((swap) => (
+                      <TableRow key={`${swap.transactionHash}:${swap.logIndex}`}>
+                        <TableCell className="pl-4">
+                          <div className="flex flex-col items-start gap-1">
+                            <CopyHex label="pool ID" value={swap.poolId} />
+                            <CopyHex label="hook address" value={swap.key.hooks} href={`/hook/${swap.key.hooks}`} />
+                          </div>
+                        </TableCell>
+                        <TableCell className="tabular-nums whitespace-normal wrap-anywhere">
+                          {([[swap.amount0, swap.token0], [swap.amount1, swap.token1]] as const).map(
+                            ([amount, token]) => (
+                              <div key={token.address} title={token.address}>
+                                {amount > 0n ? "+" : ""}{tokenAmount(amount, token)}
+                                {!token.symbol && <div><CopyHex label="token address" value={token.address} /></div>}
+                              </div>
+                            ),
+                          )}
+                        </TableCell>
+                        <TableCell className="min-w-64 whitespace-normal wrap-anywhere"><Replay swap={swap} /></TableCell>
+                        <TableCell>
+                          <CopyHex label="swap transaction" value={swap.transactionHash} href={`https://basescan.org/tx/${swap.transactionHash}`} />
+                          <div className="mt-1 text-xs text-muted-foreground">Block {numberFormat.format(swap.blockNumber)}</div>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </CardContent>
             </Card>
           )}
         </>

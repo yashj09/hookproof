@@ -1,13 +1,16 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, ArrowUpRight } from "lucide-react";
+import { ArrowLeft, Database } from "lucide-react";
 import { formatUnits, getAddress, isAddress, zeroAddress, type Address } from "viem";
+import { CopyHex } from "@/components/copy-hex";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
-import { numberFormat, shortAddress } from "@/lib/format";
+import { numberFormat } from "@/lib/format";
 import { readVerdicts, type Probe } from "@/lib/verdicts";
 import { poolsForHook } from "@/lib/web-feed";
 import { EnsRecords } from "./ens-records";
@@ -41,15 +44,15 @@ function ProbeCard({ probe }: { probe: Probe }) {
     <Card>
       <CardHeader>
         <CardTitle><h3>Probe {numberFormat.format(probe.probeId)}</h3></CardTitle>
-        <CardDescription className="flex flex-wrap gap-x-4 gap-y-1">
-          <a className="text-primary hover:underline" href={`https://basescan.org/block/${probe.blockNumber}`}>Base block {numberFormat.format(probe.blockNumber)}</a>
+        <CardDescription className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <a className="text-primary underline underline-offset-3" href={`https://basescan.org/block/${probe.blockNumber}`}>Base block {numberFormat.format(probe.blockNumber)}</a>
           {probe.transactionHash && (
-            <a className="text-primary hover:underline" href={`https://basescan.org/tx/${probe.transactionHash}`}>Probe transaction</a>
+            <CopyHex label="probe transaction" value={probe.transactionHash} href={`https://basescan.org/tx/${probe.transactionHash}`} />
           )}
-          <span title={probe.poolId}>Pool <span className="font-mono text-xs">{shortAddress(probe.poolId)}</span></span>
+          <span className="inline-flex items-center gap-1">Pool <CopyHex value={probe.poolId} label="pool ID" /></span>
         </CardDescription>
       </CardHeader>
-      <CardContent className="space-y-4">
+      <CardContent className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant="outline">{numberFormat.format(takeBps)} bps take</Badge>
           {flags === 0 && <Badge variant="secondary">No flags recorded</Badge>}
@@ -57,11 +60,12 @@ function ProbeCard({ probe }: { probe: Probe }) {
             <Badge key={flag} variant="secondary" className="h-auto max-w-full whitespace-normal">{label}</Badge>
           ))}
         </div>
-        <dl className="grid gap-3 border-t pt-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Separator />
+        <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {measurements.map(({ label, value, failure }) => value !== null && (
             <div key={label}>
               <dt className="text-muted-foreground">{label}</dt>
-              <dd className="font-mono tabular-nums">
+              <dd className="font-mono tabular-nums wrap-anywhere">
                 {failure && pathFailures !== null && (pathFailures & failure) ? "Path failed" : numberFormat.format(value)}
               </dd>
             </div>
@@ -83,20 +87,28 @@ async function Verdicts({ hook }: { hook: Address }) {
   const result = await readVerdicts(hook);
   const empty = result.status !== "ready" ? result.status : result.probes.length === 0 ? "noProbes" : null;
   return (
-    <section aria-labelledby="base-verdicts" className="space-y-4">
+    <section aria-labelledby="base-verdicts" className="flex flex-col gap-4">
       <div>
         <h2 id="base-verdicts" className="text-xl font-semibold">Base probe verdicts</h2>
         {result.status === "ready" && (
           <p className="mt-1 text-sm text-muted-foreground">
-            From <a href={`https://basescan.org/address/${result.registry}`} className="text-primary hover:underline">ProbeVerifier</a>.
+            From <a href={`https://basescan.org/address/${result.registry}`} className="text-primary underline underline-offset-3">ProbeVerifier</a>.
             {result.probes.length > 0 && " Swap amounts are in raw input or output token units."}
           </p>
         )}
       </div>
-      {empty ? (
+      {empty === "noProbes" ? (
         <Card>
-          <Empty><EmptyHeader><EmptyTitle>{emptyMessages[empty]}</EmptyTitle></EmptyHeader></Empty>
+          <CardContent>
+            <Empty><EmptyHeader><EmptyTitle>{emptyMessages.noProbes}</EmptyTitle></EmptyHeader></Empty>
+          </CardContent>
         </Card>
+      ) : empty ? (
+        <Alert variant={empty === "unconfigured" ? "default" : "destructive"}>
+          <Database aria-hidden="true" />
+          <AlertTitle>Base verdicts unavailable</AlertTitle>
+          <AlertDescription>{emptyMessages[empty]}</AlertDescription>
+        </Alert>
       ) : result.status === "ready" && result.probes.map((probe) => <ProbeCard key={probe.probeId} probe={probe} />)}
     </section>
   );
@@ -114,12 +126,10 @@ export default async function HookPage({ params }: { params: Promise<{ address: 
         <ArrowLeft className="size-4" aria-hidden="true" /> Hook leaderboard
       </Link>
       <h1 className="text-4xl font-semibold tracking-tight">Hook details</h1>
-      <a href={`https://basescan.org/address/${hook}`} className="mt-3 inline-flex items-center gap-1.5 font-mono text-xs text-primary hover:underline sm:text-sm" title={hook}>
-        <span className="sm:hidden">{shortAddress(hook)}</span>
-        <span className="hidden sm:inline">{hook}</span>
-        <ArrowUpRight className="size-3.5" aria-hidden="true" />
-      </a>
-      <div className="mt-8 space-y-8">
+      <div className="mt-3">
+        <CopyHex label="hook address" value={hook} href={`https://basescan.org/address/${hook}`} />
+      </div>
+      <div className="mt-8 flex flex-col gap-8">
         <PrescreenPools pools={pools} />
         <Suspense fallback={<Skeleton className="h-36" role="status" aria-label="Loading Base probe verdicts" />}>
           <Verdicts hook={hook} />

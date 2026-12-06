@@ -1,5 +1,9 @@
 import type { Address } from "viem";
+import { CopyHex } from "@/components/copy-hex";
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Empty, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { sepoliaReader } from "@/lib/chain";
 import { numberFormat } from "@/lib/format";
 
@@ -34,34 +38,43 @@ export async function EnsRecords({ hook }: { hook: Address }) {
     <Card>
       <CardHeader>
         <CardTitle><h2>Sepolia ENS records</h2></CardTitle>
-        <CardDescription className="break-all font-mono">{name}</CardDescription>
+        <CardDescription className="wrap-anywhere font-mono">{name}</CardDescription>
       </CardHeader>
-      <CardContent className="space-y-3">
+      <CardContent className="flex flex-col gap-3">
         <p className="text-muted-foreground">
           Hookproof’s Sepolia resolver verifies the gateway’s signature on CCIP-Read answers.
           {block !== null && (
-            <> The verdict record reflects <a className="text-primary hover:underline" href={`https://basescan.org/block/${block}`}>Base block {numberFormat.format(block)}</a>.</>
+            <> The verdict record reflects <a className="text-primary underline underline-offset-3" href={`https://basescan.org/block/${block}`}>Base block {numberFormat.format(block)}</a>.</>
           )}
         </p>
-        {failed && records.length > 0 && <p role="status" className="text-muted-foreground">Some ENS records could not be read from Sepolia.</p>}
-        {records.length === 0 ? (
-          <p className="text-muted-foreground">{failed ? "ENS records are unavailable." : "No text records found for this hook."}</p>
-        ) : (
+        {failed && (
+          <Alert variant="destructive">
+            <AlertTitle>{records.length > 0 ? "Some ENS records are unavailable" : "ENS records are unavailable"}</AlertTitle>
+            <AlertDescription>Couldn’t resolve all text records from Sepolia.</AlertDescription>
+          </Alert>
+        )}
+        {records.length > 0 ? (
           <dl className="divide-y">
             {records.map(({ key, value }) => (
               <div key={key} className="grid gap-1 py-3 sm:grid-cols-[12rem_minmax(0,1fr)]">
                 <dt className="font-mono text-xs text-muted-foreground">{key}</dt>
-                <dd className="break-all font-mono text-xs">
+                <dd className="min-w-0 font-mono text-xs wrap-anywhere">
                   {key === "hookproof.verdict" ? (
-                    <details>
-                      <summary className="cursor-pointer text-primary">Show gateway verdict JSON</summary>
-                      <pre className="mt-2 whitespace-pre-wrap">{value}</pre>
-                    </details>
+                    <Accordion type="single" collapsible>
+                      <AccordionItem value="verdict">
+                        <AccordionTrigger>Gateway verdict JSON</AccordionTrigger>
+                        <AccordionContent><pre className="whitespace-pre-wrap wrap-anywhere">{value}</pre></AccordionContent>
+                      </AccordionItem>
+                    </Accordion>
+                  ) : key === "hookproof.probeTx" && /^0x[\da-f]{64}$/i.test(value) ? (
+                    <CopyHex label="probe transaction" value={value} href={`https://basescan.org/tx/${value}`} />
                   ) : value}
                 </dd>
               </div>
             ))}
           </dl>
+        ) : !failed && (
+          <Empty><EmptyHeader><EmptyTitle>No text records found for this hook</EmptyTitle></EmptyHeader></Empty>
         )}
       </CardContent>
     </Card>
