@@ -1,0 +1,11 @@
+# Lane E: ENS identity for prober agents (gateway only)
+
+Folder: `ens/gateway/` (do not change the resolver contract: it is deployed at 0x1eD54613D2BB2249d1F79CAD2814e57477f854A5 on Sepolia and forwards every name under hookproof.eth to the gateway). Read specs/lane-common.md, specs/agentic-interfaces.md, ens/README.md and ens/gateway/handler.ts with its test.
+
+Add to the gateway:
+1. **`<address>.prober.hookproof.eth`** (two labels, lowercase 0x-hex address) for any address: `addr` returns that address; text records computed live from Base Sepolia (client and chain already configurable via HOOKPROOF_CHAIN_ID / VERDICT_RPC_URL): `hookproof.probes`, `hookproof.slashesWon`, `hookproof.bountiesClaimed`, `hookproof.bountyWei`, `hookproof.predictions`, `hookproof.meanErrorBps`, `hookproof.lastProbeBlock`, `hookproof.record` (the whole AgentRecord as JSON), `url` (`<web>/agents/<address>`), and ENSIP-26 `agent-context` (one sentence built from the numbers). Sources: ProbeVerifier `Probed` logs filtered by prober (the prober is not indexed, so read logs for the contract from its deployment block 68172000 on Base Sepolia and filter; cache in memory), HookBond slash events for slashes paid to the address, `ProbeBounty.earned(agent)` and `PredictionBook.stats(agent)`. The two new contract addresses come from env `PROBE_BOUNTY_ADDRESS` and `PREDICTION_BOOK_ADDRESS`; when unset, those fields are "0" and the rest still works. An address with no probes still resolves, with zeros.
+2. **`agent-endpoint[mcp]`** on `hookproof.eth` itself and on `prober.hookproof.eth`: `<web>/api/mcp`. Keep the existing `agent-endpoint[web]` and `agent-context`.
+3. Export a pure function `readAgentRecord(client, addresses, agent): Promise<AgentRecord>` and `listAgents(client, addresses): Promise<AgentRecord[]>` (all addresses that have probed) from a new `ens/gateway/agents.ts`, so the MCP server and the web app can import the same code.
+4. Tests: extend the existing e2e test (anvil + stub contracts) to resolve an agent name's records through viem `getEnsText`/`getEnsAddress`, an unknown agent (zeros), and the mcp endpoint record. Also run `readAgentRecord` once against live Base Sepolia for 0x33014845047C61CCF1672b7F6766C5Cc00999C09 (it has 4 probes and 2 slashes won) and paste the result.
+
+`pnpm check` and `pnpm test` pass. Final report per lane-common.md.
