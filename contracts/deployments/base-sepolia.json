@@ -39,6 +39,8 @@
       "tickSpacing": 10
     }
   },
+  "predictionBook": "0xa1d04F9DBc3E3ACe1f95DfC80D1866Dce62a2eea",
+  "probeBounty": "0x514d3F8378d177911910055d2E1B94aFA205f6fA",
   "probeVerifier": "0x9fACA60275ad25DD4d16059BD5579f6F9971177D",
   "quoter": "0x4A6513c898fe1B2d0E78d3b0e0A4a151589B1cBa",
   "stateView": "0x571291b572ed32ce6751a2Cb2486EbEe8DEfB9B4",
