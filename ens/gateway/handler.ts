@@ -17,7 +17,11 @@ import {
   type PublicClient,
 } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
-import { base } from 'viem/chains'
+import { base, baseSepolia } from 'viem/chains'
+
+// Verdicts live on Base mainnet or, for the testnet demo, Base Sepolia.
+const verdictChain = process.env.HOOKPROOF_CHAIN_ID === String(baseSepolia.id) ? baseSepolia : base
+const defaultRpc = verdictChain === baseSepolia ? 'https://sepolia.base.org' : 'https://base-rpc.publicnode.com'
 import { namehash, packetToBytes } from 'viem/ens'
 
 const resolveAbi = parseAbi(['function resolve(bytes name, bytes data) view returns (bytes)'])
@@ -69,7 +73,7 @@ function probeJson(
   registry: Address,
 ): string {
   return JSON.stringify(
-    { ...value, baseBlock, registry, chainId: base.id },
+    { ...value, baseBlock, registry, chainId: verdictChain.id },
     (_, field) => typeof field === 'bigint' ? field.toString() : field,
   )
 }
@@ -182,7 +186,8 @@ export function createCcipHandler(config: GatewayConfig) {
 }
 
 export async function handleCcipRequest(request: CcipRequest): Promise<CcipResponse> {
-  const { BASE_RPC_URL, PROBE_VERIFIER_ADDRESS, GATEWAY_SIGNER_PRIVATE_KEY, HOOKPROOF_WEB_URL } = process.env
+  const { PROBE_VERIFIER_ADDRESS, GATEWAY_SIGNER_PRIVATE_KEY, HOOKPROOF_WEB_URL } = process.env
+  const BASE_RPC_URL = process.env.VERDICT_RPC_URL
   if (!PROBE_VERIFIER_ADDRESS || !GATEWAY_SIGNER_PRIVATE_KEY || !HOOKPROOF_WEB_URL) {
     return { status: 503, body: { data: '0x' } }
   }
@@ -193,7 +198,7 @@ export async function handleCcipRequest(request: CcipRequest): Promise<CcipRespo
     }
     const account = privateKeyToAccount(GATEWAY_SIGNER_PRIVATE_KEY as Hex)
     return createCcipHandler({
-      client: createPublicClient({ chain: base, transport: http(BASE_RPC_URL || 'https://base-rpc.publicnode.com') }),
+      client: createPublicClient({ chain: verdictChain, transport: http(BASE_RPC_URL || defaultRpc) }),
       registry: getAddress(PROBE_VERIFIER_ADDRESS),
       webUrl: webUrl.href,
       sign: (hash) => account.sign({ hash }),
