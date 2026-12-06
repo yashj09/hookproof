@@ -1,0 +1,50 @@
+{
+  "chainId": 84532,
+  "checkedSwap": "0xBbaf68caE67e5Bc41D1777d081E11904ab51ED77",
+  "deployer": "0x33014845047C61CCF1672b7F6766C5Cc00999C09",
+  "hookBond": "0xDD1877C45f1C475e185fE9C801fC6Aa1921A83C1",
+  "permit2": "0x000000000022D473030F116dDEE9F6B43aC78BA3",
+  "poolManager": "0x05E73354cFDd6745C338b50BcFDfA3Aa6fA03408",
+  "pools": {
+    "feeTaker": {
+      "currency0": "0x33df401E13157e5e56be897bCE8047f1E88155D0",
+      "currency1": "0xBfA8B5f21d2275B076367b1D16d05dbF6b1906aA",
+      "fee": 500,
+      "hook": "0x5690ee2f710CB03A2900dC1bDD819C5175338044",
+      "poolId": "0x1ac56caeb3b2a170026606fcbfd70814004cd0fdc864f91402694dda5dede7a1",
+      "tickSpacing": 10
+    },
+    "honest": {
+      "currency0": "0x33df401E13157e5e56be897bCE8047f1E88155D0",
+      "currency1": "0xBfA8B5f21d2275B076367b1D16d05dbF6b1906aA",
+      "fee": 500,
+      "hook": "0xbE0C26368eF5235e14ff194C8f91dE093894C040",
+      "poolId": "0x52ffad28dc2cd6115a840c7786d95a3e2f0f430087fb4998108cf61fe1783889",
+      "tickSpacing": 10
+    },
+    "routerOnly": {
+      "currency0": "0x33df401E13157e5e56be897bCE8047f1E88155D0",
+      "currency1": "0xBfA8B5f21d2275B076367b1D16d05dbF6b1906aA",
+      "fee": 500,
+      "hook": "0xbD8A1F3A62b21B3E3a202F0117dc618666Dac080",
+      "poolId": "0x5085b56c320b2ca4f36300536a928273ace589dd69c398ba5d9c4cdc7c539147",
+      "tickSpacing": 10
+    },
+    "senderDiscriminator": {
+      "currency0": "0x33df401E13157e5e56be897bCE8047f1E88155D0",
+      "currency1": "0xBfA8B5f21d2275B076367b1D16d05dbF6b1906aA",
+      "fee": 500,
+      "hook": "0xc252Bed47D006855175dfCf09869B15Bd5800044",
+      "poolId": "0x0337e039c8dfbfd48e0ada67dc71eaa144adeac15bd13ee21ecb4e4b04feac69",
+      "tickSpacing": 10
+    }
+  },
+  "probeVerifier": "0x9fACA60275ad25DD4d16059BD5579f6F9971177D",
+  "quoter": "0x4A6513c898fe1B2d0E78d3b0e0A4a151589B1cBa",
+  "stateView": "0x571291b572ed32ce6751a2Cb2486EbEe8DEfB9B4",
+  "tokens": {
+    "hpTKN": "0xBfA8B5f21d2275B076367b1D16d05dbF6b1906aA",
+    "hpUSD": "0x33df401E13157e5e56be897bCE8047f1E88155D0"
+  },
+  "universalRouter": "0x492E6456D9528771018DeB9E87ef7750EF184104"
+}

@@ -1,143 +1,103 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, Database } from "lucide-react";
-import { formatUnits, getAddress, isAddress, zeroAddress, type Address } from "viem";
-import { CopyHex } from "@/components/copy-hex";
+import { getAddress, isAddress, zeroAddress, type Address } from "viem";
+import { testnetLabel, VerdictReceipt, VerdictStatus, verdictSentence } from "@/components/demo-verdict";
+import { matches } from "@/components/receipt";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Empty, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
-import { Separator } from "@/components/ui/separator";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { numberFormat } from "@/lib/format";
-import { readVerdicts, type Probe } from "@/lib/verdicts";
-import { poolsForHook } from "@/lib/web-feed";
+import { costPercent, numberFormat } from "@/lib/format";
+import { demoPoolForHook, readDemoVerdicts, testnet, type DemoPool } from "@/lib/testnet";
+import { poolCostBps, poolsForHook, type FeedPool } from "@/lib/web-feed";
 import { EnsRecords } from "./ens-records";
-import { PrescreenPools } from "./prescreen-pools";
+import { MainnetPools } from "./mainnet-pools";
 
-export const metadata = { title: "Hook details" };
+export const metadata = { title: "Hook" };
 export const dynamic = "force-dynamic";
 
-function ProbeCard({ probe }: { probe: Probe }) {
-  const { pathFailures, deliveredOut, flags, takeBps } = probe;
-  const measurements = [
-    { label: "Swap input", value: probe.amountIn },
-    { label: "CoreSim hookless output", value: probe.coreOut },
-    { label: "V4Quoter output", value: probe.quoterOut, failure: 1 },
-    { label: "UniversalRouter-path output", value: probe.routerOut, failure: 2 },
-    { label: "Fresh-path output", value: probe.freshOut, failure: 4 },
-    { label: "Actual swap output", value: probe.actualOut },
-    { label: "Output delivered to recipient", value: deliveredOut },
-    { label: "Take versus CoreSim", value: probe.takeVsCore },
-  ];
-  const flagLabels = [
-    [1, pathFailures !== null && (pathFailures & 6)
-      ? "One sender path failed while the other returned output"
-      : "UniversalRouter and fresh path behaved differently"],
-    [2, "V4Quoter and actual output differed"],
-    [4, `Output ${formatUnits(BigInt(takeBps), 2)}% below an exact hookless re-run`],
-    [8, "Measured take exceeded the bonded declaration"],
-  ] as const;
+const reproduce = "https://github.com/yashj09/hookproof/blob/main/agent/data/spike-report.md#reproduce-the-hookless-re-run-with-cast";
 
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle><h3>Probe {numberFormat.format(probe.probeId)}</h3></CardTitle>
-        <CardDescription className="flex flex-wrap items-center gap-x-4 gap-y-1">
-          <a className="text-primary underline underline-offset-3" href={`https://basescan.org/block/${probe.blockNumber}`}>Base block {numberFormat.format(probe.blockNumber)}</a>
-          {probe.transactionHash && (
-            <CopyHex label="probe transaction" value={probe.transactionHash} href={`https://basescan.org/tx/${probe.transactionHash}`} />
-          )}
-          <span className="inline-flex items-center gap-1">Pool <CopyHex value={probe.poolId} label="pool ID" /></span>
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-4">
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge variant="outline">{numberFormat.format(takeBps)} bps take</Badge>
-          {flags === 0 && <Badge variant="secondary">No flags recorded</Badge>}
-          {flagLabels.map(([flag, label]) => (flags & flag) !== 0 && (
-            <Badge key={flag} variant="secondary" className="h-auto max-w-full whitespace-normal">{label}</Badge>
-          ))}
-        </div>
-        <Separator />
-        <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {measurements.map(({ label, value, failure }) => value !== null && (
-            <div key={label}>
-              <dt className="text-muted-foreground">{label}</dt>
-              <dd className="font-mono tabular-nums wrap-anywhere">
-                {failure && pathFailures !== null && (pathFailures & failure) ? "Path failed" : numberFormat.format(value)}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      </CardContent>
-    </Card>
-  );
+function mainnetVerdict(pools: FeedPool[]) {
+  const measured = pools.filter((pool) => pool.prescreen);
+  if (measured.length === 0) return { sentence: "We have not measured this hook yet.", cost: null };
+  const worst = measured.toSorted((a, b) => (poolCostBps(b) ?? -1) - (poolCostBps(a) ?? -1))[0];
+  const cost = poolCostBps(worst);
+  if (cost === null) return { sentence: "Nobody we tried could swap through this hook.", cost };
+  const who = worst.prescreen?.outcome === "router only"
+    ? "through UniversalRouter, the only sender it accepts"
+    : worst.prescreen?.outcome === "same for all" ? "for every sender" : "in the worst case";
+  return matches(cost)
+    ? { sentence: `This hook returned the same as the swap without it, ${who}.`, cost }
+    : { sentence: `This hook returned ${costPercent(cost)} less than the same swap without it, ${who}.`, cost };
 }
 
-const emptyMessages = {
-  unconfigured: "The Base ProbeVerifier address has not been configured.",
-  invalid: "The configured Base ProbeVerifier address is invalid.",
-  unavailable: "Couldn’t read probe verdicts from Base. Try again in a moment.",
-  noProbes: "No probe yet for this hook.",
-};
-
-async function Verdicts({ hook }: { hook: Address }) {
-  const result = await readVerdicts(hook);
-  const empty = result.status !== "ready" ? result.status : result.probes.length === 0 ? "noProbes" : null;
+async function DemoHook({ pool }: { pool: DemoPool }) {
+  const result = await readDemoVerdicts().catch(() => null);
+  const verdict = result?.pools.find((entry) => entry.pool.id === pool.id)?.verdict;
+  if (!result) {
+    return (
+      <Alert variant="destructive">
+        <AlertTitle>Couldn’t read {testnet.name}</AlertTitle>
+        <AlertDescription>The verdict lives on-chain and the public RPC did not answer. Reload in a moment.</AlertDescription>
+      </Alert>
+    );
+  }
   return (
-    <section aria-labelledby="base-verdicts" className="flex flex-col gap-4">
-      <div>
-        <h2 id="base-verdicts" className="text-xl font-semibold">Base probe verdicts</h2>
-        {result.status === "ready" && (
-          <p className="mt-1 text-sm text-muted-foreground">
-            From <a href={`https://basescan.org/address/${result.registry}`} className="text-primary underline underline-offset-3">ProbeVerifier</a>.
-            {result.probes.length > 0 && " Swap amounts are in raw input or output token units."}
-          </p>
-        )}
-      </div>
-      {empty === "noProbes" ? (
-        <Card>
-          <CardContent>
-            <Empty><EmptyHeader><EmptyTitle>{emptyMessages.noProbes}</EmptyTitle></EmptyHeader></Empty>
-          </CardContent>
-        </Card>
-      ) : empty ? (
-        <Alert variant={empty === "unconfigured" ? "default" : "destructive"}>
-          <Database aria-hidden="true" />
-          <AlertTitle>Base verdicts unavailable</AlertTitle>
-          <AlertDescription>{emptyMessages[empty]}</AlertDescription>
-        </Alert>
-      ) : result.status === "ready" && result.probes.map((probe) => <ProbeCard key={probe.probeId} probe={probe} />)}
-    </section>
+    <>
+      <h1 className="max-w-4xl text-3xl text-pretty sm:text-5xl">
+        {verdict ? verdictSentence(verdict) : "This demo hook has no verdict yet."}
+      </h1>
+      <p className="max-w-2xl text-muted-foreground">{pool.name}. {pool.behaviour}</p>
+      {verdict && (
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)] lg:gap-12">
+          <div className="flex flex-col items-start gap-5">
+            <VerdictStatus verdict={verdict} />
+            <Button asChild><Link href={`/swap?pool=${pool.id}`}>Swap with a limit</Link></Button>
+          </div>
+          <VerdictReceipt verdict={verdict} tokens={result.tokens} animate />
+        </div>
+      )}
+    </>
   );
 }
 
 export default async function HookPage({ params }: { params: Promise<{ address: string }> }) {
   const { address } = await params;
   if (!isAddress(address) || address === zeroAddress) notFound();
-  const hook = getAddress(address);
-  const pools = poolsForHook(hook);
+  const hook: Address = getAddress(address);
+  const demo = demoPoolForHook(hook);
+  const pools = demo ? [] : poolsForHook(hook);
+  const verdict = mainnetVerdict(pools);
+  const block = pools.find((pool) => pool.prescreen)?.prescreen?.block;
+  const explorer = demo ? testnet.explorer : "https://basescan.org";
 
   return (
-    <div className="mx-auto max-w-6xl px-5 py-10 sm:px-8 sm:py-14">
-      <Link href="/hooks" className="mb-6 inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground">
-        <ArrowLeft className="size-4" aria-hidden="true" /> Hook leaderboard
-      </Link>
-      <h1 className="text-4xl font-semibold tracking-tight">Hook details</h1>
-      <div className="mt-3">
-        <CopyHex label="hook address" value={hook} href={`https://basescan.org/address/${hook}`} />
-      </div>
-      <div className="mt-8 flex flex-col gap-8">
-        <PrescreenPools pools={pools} />
-        <Suspense fallback={<Skeleton className="h-36" role="status" aria-label="Loading Base probe verdicts" />}>
-          <Verdicts hook={hook} />
-        </Suspense>
-        <Suspense fallback={<Skeleton className="h-36" role="status" aria-label="Resolving Sepolia ENS records" />}>
-          <EnsRecords hook={hook} />
-        </Suspense>
-      </div>
+    <div className="page flex flex-col gap-8 py-10 sm:py-14">
+      <header className="flex flex-col items-start gap-4">
+        <Link href={demo ? "/demo" : "/hooks"} className="link text-sm text-muted-foreground">{demo ? "Testnet demo" : "All hooks"}</Link>
+        {demo && <Badge variant="outline">{testnetLabel}</Badge>}
+        {demo ? (
+          <Suspense fallback={<Skeleton className="h-40 w-full" role="status" aria-label="Reading the verdict from Base Sepolia" />}>
+            <DemoHook pool={demo} />
+          </Suspense>
+        ) : (
+          <h1 className="max-w-4xl text-3xl text-pretty sm:text-5xl">{verdict.sentence}</h1>
+        )}
+        <p className="max-w-3xl text-sm text-muted-foreground">
+          Hook <a href={`${explorer}/address/${hook}`} className="link measured text-foreground wrap-anywhere">{hook}</a>
+          {!demo && block !== undefined && (
+            <>. Measured on {pools.length === 1 ? "one pool" : `${pools.length} pools`} at Base block{" "}
+              <span className="measured">{numberFormat.format(block)}</span>, read-only.{" "}
+              <a href={reproduce} className="link text-foreground">Reproduce the measurement</a></>
+          )}.
+        </p>
+      </header>
+
+      {demo ? (
+        <Suspense fallback={null}><EnsRecords hook={hook} /></Suspense>
+      ) : <MainnetPools pools={pools} />}
     </div>
   );
 }

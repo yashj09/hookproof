@@ -1,130 +1,104 @@
 import Link from "next/link";
-import { ArrowRight, Layers3 } from "lucide-react";
+import { Comparison } from "@/components/receipt";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { numberFormat } from "@/lib/format";
-import { hookedPools, poolTokens, routerMatchesHookless, takeOverOnePercent, webFeed } from "@/lib/web-feed";
-import scanSummary from "@/data/scan-summary.json";
+import { costPercent, numberFormat } from "@/lib/format";
+import {
+  directionLabel, directionTokens, hookedPools, poolCostBps, poolTokens, senderResults, takeOverOnePercent, webFeed,
+} from "@/lib/web-feed";
 import { WalletForm } from "./wallet-form";
 
-const percentFormat = new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 2 });
+// A busy trading wallet, so the lookup returns swaps through hooked pools in any six-hour window.
+const exampleWallet = "/wallet/0xd96673c9bc531ddf68f3a2334fc8b2bf0cb8a4e2?hours=6";
+const reproduce = "https://github.com/yashj09/hookproof/blob/main/agent/data/spike-report.md#reproduce-the-hookless-re-run-with-cast";
 
-const steps = [
-  {
-    title: "Find hooks routers use",
-    description: "The Hookproof agent probes hooks in Base pools where routers already send other people’s swaps.",
-  },
-  {
-    title: "Measure the difference",
-    description: "One Base transaction compares the hook’s swap with an exact hookless re-run from the same pool state.",
-  },
-  {
-    title: "Check swaps and set a limit",
-    description: "Anyone can look up their own swaps above or use CheckedSwap to set a take limit on a new swap.",
-  },
-];
+const busiest = hookedPools.slice(0, 40);
+const costly = busiest.filter((pool) => takeOverOnePercent(pool) > 0);
+const worst = costly.toSorted((a, b) => (poolCostBps(b) ?? 0) - (poolCostBps(a) ?? 0))[0];
+const routerOnly = busiest.filter((pool) => pool.prescreen?.outcome === "router only");
+const exact = busiest.filter((pool) => pool.prescreen?.outcome === "same for all" && poolCostBps(pool) === 0);
 
-function BaseFindings() {
-  const hookedSwaps = scanSummary.routerSwaps + scanSummary.settlerSwaps + scanSummary.otherSwaps;
-  const topPools = hookedPools.slice(0, 40);
-  const routerOnly = topPools.filter((pool) => pool.prescreen?.outcome === "router only");
-  const matched = routerOnly.filter(routerMatchesHookless).length;
-  const takes = topPools.map((pool) => ({ pool, take: takeOverOnePercent(pool) })).filter(({ take }) => take > 0);
-  const largest = takes.toSorted((a, b) => b.take - a.take)[0];
+function WorstCase() {
+  const direction = worst?.prescreen?.directions.toSorted((a, b) => (b.gapBps ?? 0) - (a.gapBps ?? 0))[0];
+  if (!worst?.prescreen || !direction?.coreOut || direction.gapBps === null) return null;
+  const { completed, total, uniform } = senderResults(direction);
+  if (!uniform) return null;
+  const { input, output } = directionTokens(worst, direction.zeroForOne);
+  const proof = `/hook/${worst.key.hooks}#pool-${worst.poolId}`;
 
   return (
-    <section aria-labelledby="base-findings" className="mx-auto flex max-w-6xl flex-col gap-4 px-5 pb-10 sm:gap-5 sm:px-8 sm:pb-14">
-      <h2 id="base-findings" className="text-2xl font-semibold tracking-tight sm:text-3xl">What we found on Base</h2>
-      <div className="grid gap-3 md:grid-cols-3">
-        <Card>
-          <CardHeader>
-            <CardTitle><h3>Hooked pools with routed flow</h3></CardTitle>
-            <p className="text-3xl font-semibold tracking-tight tabular-nums sm:text-4xl">{numberFormat.format(scanSummary.routedPools)}</p>
-          </CardHeader>
-          <CardContent className="leading-relaxed text-muted-foreground">
-            Of {numberFormat.format(scanSummary.hookedPools)} hooked pools with swaps over {scanSummary.windowDays} days, these received swaps sent by UniversalRouter or 0x Settler.
-            UniversalRouter sent {percentFormat.format(scanSummary.routerSwaps / hookedSwaps)} of the {numberFormat.format(hookedSwaps)} swaps into hooked pools.
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle><h3>Accepted only UniversalRouter</h3></CardTitle>
-            <p className="text-3xl font-semibold tracking-tight tabular-nums sm:text-4xl">{routerOnly.length} of {topPools.length}</p>
-          </CardHeader>
-          <CardContent className="leading-relaxed text-muted-foreground">
-            Among the top pools by routed flow.
-            {matched > 0 && (matched === routerOnly.length
-              ? " Every completed UniversalRouter path in these pools returned exactly the hookless output."
-              : ` In ${matched} of these pools, every completed UniversalRouter path returned exactly the hookless output.`)}
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle><h3>Returned over 1% less</h3></CardTitle>
-            <p className="text-3xl font-semibold tracking-tight tabular-nums sm:text-4xl">{takes.length} of {topPools.length}</p>
-          </CardHeader>
-          <CardContent className="leading-relaxed text-muted-foreground">
-            Among the top pools, compared with an exact hookless re-run.
-            {largest && (
-              <> The largest gap was {percentFormat.format(largest.take)} in{" "}
-                <Link href={`/hook/${largest.pool.key.hooks}#pool-${largest.pool.poolId}`} className="font-medium text-primary underline underline-offset-3">
-                  {poolTokens(largest.pool).join(" / ")}
-                </Link>.
-              </>
-            )}
-          </CardContent>
-        </Card>
-      </div>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        {webFeed.prescreenBlock !== null && (
-          <p className="text-sm text-muted-foreground">
-            Read-only measurements at Base block {numberFormat.format(webFeed.prescreenBlock)}. Reproduce with the{" "}
-            <a href="https://github.com/yashj09/hookproof/blob/main/agent/data/spike-report.md#reproduce-the-hookless-re-run-with-cast" className="text-primary underline underline-offset-3">cast commands in the repository</a>.
-          </p>
-        )}
-        <Button asChild variant="outline">
-          <Link href="/hooks">Hook leaderboard <ArrowRight data-icon="inline-end" aria-hidden="true" /></Link>
-        </Button>
-      </div>
+    <section aria-labelledby="worst-case" className="panel beam overflow-hidden lg:[grid-area:receipt]">
+      <header className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b px-4 py-3 sm:px-5">
+        <h2 id="worst-case" className="text-base tracking-normal">The largest hook cost we measured</h2>
+        <p className="text-sm text-muted-foreground">{directionLabel(worst, direction.zeroForOne)}, Base mainnet</p>
+      </header>
+      <Comparison
+        size="hero" animate input={input} output={output}
+        amountIn={BigInt(direction.amountIn)} expected={BigInt(direction.coreOut)} received={BigInt(completed[0].output)}
+        receivedNote={`the same through all ${total} senders we tried`} costBps={direction.gapBps}
+      />
+      <p className="border-t bg-sunken px-4 py-3 text-sm text-muted-foreground sm:px-5">
+        Measured at Base block <span className="measured">{numberFormat.format(worst.prescreen.block)}</span>.{" "}
+        <Link href={proof} className="link text-foreground">See every sender</Link> or{" "}
+        <a href={reproduce} className="link text-foreground">reproduce it yourself</a>.
+      </p>
     </section>
+  );
+}
+
+function Finding({ count, children }: { count: number; children: React.ReactNode }) {
+  return (
+    <li className="grid gap-x-8 gap-y-1 py-5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:items-baseline">
+      <p className="reading text-3xl">{count} of {busiest.length}</p>
+      <p className="max-w-2xl text-pretty text-ink-soft">{children}</p>
+    </li>
   );
 }
 
 export default function Home() {
   return (
-    <div className="relative isolate">
-      <div className="hero-grid pointer-events-none absolute inset-x-0 top-0 -z-10 h-[30rem]" aria-hidden="true" />
-      <section aria-labelledby="pitch" className="mx-auto grid max-w-6xl items-center gap-6 px-5 py-8 sm:px-8 sm:py-14 md:grid-cols-[1.25fr_1fr] md:gap-10 lg:py-17">
-        <div className="flex flex-col items-start gap-3 sm:gap-4">
-          <Badge variant="secondary">
-            <Layers3 data-icon="inline-start" aria-hidden="true" /> Base mainnet
-          </Badge>
-          <h1 id="pitch" className="text-4xl font-semibold tracking-tight sm:text-5xl lg:text-6xl">Were you hooked?</h1>
-          <p className="max-w-lg text-pretty leading-relaxed text-muted-foreground sm:text-lg">
-            Uniswap v4 hooks can change what a swap pays. Hookproof compares swap outputs with an exact hookless re-run.
+    <div className="page flex flex-col gap-14 py-10 sm:gap-20 sm:py-16">
+      <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.08fr)] lg:grid-rows-[auto_1fr] lg:gap-x-14 lg:[grid-template-areas:'intro_receipt'_'lookup_receipt']">
+        <section aria-labelledby="pitch" className="flex flex-col gap-4 lg:pt-6 lg:[grid-area:intro]">
+          <h1 id="pitch" className="text-5xl sm:text-6xl lg:text-7xl">Were you hooked?</h1>
+          <p className="max-w-md text-pretty text-lg text-ink-soft">
+            Hookproof measures what a Uniswap v4 hook took from a swap, against a re-run without the hook.
+          </p>
+        </section>
+        <WorstCase />
+        <div className="lg:[grid-area:lookup]"><WalletForm example={exampleWallet} /></div>
+      </div>
+
+      <section aria-labelledby="findings" className="flex flex-col gap-2">
+        <h2 id="findings" className="text-2xl sm:text-3xl">The 40 busiest hooked pools on Base</h2>
+        <ol className="stagger divide-y border-y">
+          <Finding count={routerOnly.length}>
+            accept swaps only through Uniswap’s UniversalRouter. Every other sender we tried was refused.
+          </Finding>
+          <Finding count={costly.length}>
+            returned over 1% less than the re-run without the hook.
+            {worst && <> The largest is {costPercent(poolCostBps(worst) ?? 0)}, on {poolTokens(worst).join(" / ")}.</>}
+          </Finding>
+          <Finding count={exact.length}>
+            returned exactly what the re-run without the hook returns, to every sender.
+          </Finding>
+        </ol>
+        <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-4 pt-3">
+          <p className="max-w-2xl text-sm text-muted-foreground">
+            How it works: we replay each swap at the same block, on the same pool, with the hook left out, and compare what comes back.
+            Busiest means most swaps from UniversalRouter and 0x Settler in the {webFeed.window.days} days scanned.
+          </p>
+          <Button asChild variant="outline"><Link href="/hooks">See all measured hooks</Link></Button>
+        </div>
+      </section>
+
+      <section aria-labelledby="demo-strip" className="flex flex-wrap items-center justify-between gap-x-10 gap-y-4 rounded-xl border bg-sunken px-4 py-5 sm:px-6">
+        <div className="flex max-w-2xl flex-col gap-1">
+          <h2 id="demo-strip" className="text-xl">Try it on a testnet</h2>
+          <p className="text-pretty text-muted-foreground">
+            Four demo hooks of our own on Base Sepolia, each with a verdict recorded on-chain, and a swap that reverts if the hook costs more than your limit.
           </p>
         </div>
-        <Card>
-          <CardHeader>
-            <CardTitle><h2>Look up your swaps</h2></CardTitle>
-          </CardHeader>
-          <CardContent><WalletForm /></CardContent>
-        </Card>
-      </section>
-      <BaseFindings />
-      <section aria-labelledby="how-it-works" className="mx-auto flex max-w-6xl flex-col gap-4 px-5 pb-12 sm:gap-5 sm:px-8">
-        <h2 id="how-it-works" className="text-2xl font-semibold tracking-tight sm:text-3xl">How it works</h2>
-        <ol className="grid gap-3 md:grid-cols-3">
-          {steps.map(({ title, description }) => (
-            <li key={title}>
-              <Card className="h-full">
-                <CardHeader><CardTitle><h3>{title}</h3></CardTitle></CardHeader>
-                <CardContent className="leading-relaxed text-muted-foreground">{description}</CardContent>
-              </Card>
-            </li>
-          ))}
-        </ol>
+        <Button asChild><Link href="/demo">Open the testnet demo</Link></Button>
       </section>
     </div>
   );

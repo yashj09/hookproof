@@ -5,7 +5,8 @@
     "dev": "next dev",
     "build": "next build --webpack",
     "start": "next start",
-    "sync-feed": "node -e \"for (const f of ['web-feed.json', 'scan-summary.json']) require('node:fs').copyFileSync('../agent/data/' + f, 'data/' + f)\"",
+    "sync-data": "node scripts/sync-data.mjs && node scripts/sync-token-decimals.mjs",
+    "verdicts": "node scripts/read-demo-verdicts.mjs",
     "test:swap-fork": "node --test test/checked-swap-fork.mjs"
   },
   "dependencies": {
@@ -13,6 +14,7 @@
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
     "lucide-react": "^1.87.0",
+    "motion": "^15.0.1",
     "next": "^16.2.0",
     "radix-ui": "^1.8.1",
     "react": "^19.2.0",

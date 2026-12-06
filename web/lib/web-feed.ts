@@ -1,6 +1,7 @@
 import "server-only";
 
 import { zeroAddress, type Address, type Hex } from "viem";
+import decimals from "@/data/token-decimals.json";
 import feed from "@/data/web-feed.json";
 import { shortAddress } from "@/lib/format";
 import type { PoolKey } from "@/lib/pool-manager";
@@ -13,6 +14,7 @@ export type FeedDirection = {
   quoterOut: string | null;
   paths: Record<string, string | null>;
   gapBps: number | null;
+  refusalReason: string | null;
 };
 
 export type FeedProbe = {
@@ -47,16 +49,47 @@ type WebFeed = {
 };
 
 export const webFeed = feed as unknown as WebFeed;
-export const routedFlow = (pool: FeedPool) => pool.routerSwaps30d + pool.settlerSwaps30d;
-export const hookedPools = webFeed.pools.toSorted((a, b) => routedFlow(b) - routedFlow(a));
+export const swapCount = (pool: FeedPool) => pool.routerSwaps30d + pool.settlerSwaps30d;
+export const hookedPools = webFeed.pools.toSorted((a, b) => swapCount(b) - swapCount(a));
 
 export const outcomeLabels: Record<FeedOutcome, string> = {
-  "same for all": "same for all",
-  "router only": "router only",
-  "some senders refused": "some senders refused",
-  "amounts differ by sender": "amounts differ by sender",
-  refused: "nobody could swap",
+  "same for all": "Anyone",
+  "router only": "UniversalRouter only",
+  "some senders refused": "Some senders refused",
+  "amounts differ by sender": "Amounts differ by sender",
+  refused: "Nobody could swap",
 };
+
+// The pool's hook cost in basis points: the larger of its two measured directions, null when neither completed.
+export function poolCostBps(pool: FeedPool) {
+  const gaps = pool.prescreen?.directions.flatMap(({ gapBps }) => gapBps === null ? [] : [gapBps]) ?? [];
+  return gaps.length ? Math.max(...gaps) : null;
+}
+
+export const poolsByCost = hookedPools.toSorted((a, b) => (poolCostBps(b) ?? -1) - (poolCostBps(a) ?? -1));
+
+export type FeedToken = { symbol: string; decimals: number | null };
+
+export function directionTokens(pool: FeedPool, zeroForOne: boolean) {
+  const symbols = poolTokens(pool);
+  const token = (index: 0 | 1): FeedToken => ({
+    symbol: symbols[index],
+    decimals: (decimals as Record<string, number>)[(index ? pool.key.currency1 : pool.key.currency0).toLowerCase()] ?? null,
+  });
+  return zeroForOne ? { input: token(0), output: token(1) } : { input: token(1), output: token(0) };
+}
+
+// How the tested senders fared in one direction: who completed, who was refused, and whether they all received the same.
+export function senderResults({ paths }: FeedDirection) {
+  const entries = Object.entries(paths);
+  const completed = entries.flatMap(([path, output]) => output === null ? [] : [{ path, output }]);
+  return {
+    total: entries.length,
+    completed,
+    refused: entries.flatMap(([path, output]) => output === null ? [path] : []),
+    uniform: completed.length > 0 && completed.every(({ output }) => output === completed[0].output),
+  };
+}
 
 export function poolsForHook(address: Address) {
   return hookedPools.filter(({ key }) => key.hooks.toLowerCase() === address.toLowerCase());
@@ -70,7 +103,7 @@ export function poolTokens({ key, symbols }: FeedPool) {
 
 export function directionLabel(pool: FeedPool, zeroForOne: boolean) {
   const [token0, token1] = poolTokens(pool);
-  return zeroForOne ? `${token0} → ${token1}` : `${token1} → ${token0}`;
+  return zeroForOne ? `${token0} to ${token1}` : `${token1} to ${token0}`;
 }
 
 export function takeOverOnePercent(pool: FeedPool) {

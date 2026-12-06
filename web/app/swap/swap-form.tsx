@@ -1,41 +1,32 @@
 "use client";
 
-import { Wallet } from "lucide-react";
+import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import {
-  BaseError, ContractFunctionRevertedError, formatUnits, getAddress, isAddress, zeroAddress, type Hash,
-} from "viem";
+import { BaseError, ContractFunctionRevertedError, erc20Abi, parseUnits, type Hash } from "viem";
 import { useConnection, useConnect, useConnectors, useDisconnect, usePublicClient, useSwitchChain } from "wagmi";
 import { getWalletClient } from "wagmi/actions";
-import { base } from "wagmi/chains";
+import { Amount, Cost, ReceiptRow } from "@/components/receipt";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { CopyHex } from "@/components/copy-hex";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldTitle } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet, FieldTitle } from "@/components/ui/field";
-import { Separator } from "@/components/ui/separator";
 import { Slider } from "@/components/ui/slider";
 import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
-  checkedSwapRequest, inputCurrency, maxMinOut, maxTakeBps, minimumDelivery, outputCurrency,
-  parsePoolKey, parseTokenAmount, poolFields, swapApproval, type PoolFields,
+  checkedSwapRequest, inputCurrency, maxMinOut, minimumDelivery, parseTokenAmount, swapApproval,
 } from "@/lib/checked-swap";
-import { cn } from "@/lib/utils";
+import { numberFormat, shortAddress } from "@/lib/format";
+import { demoPool, demoPools, demoTokenAbi, testnet, tokenSymbol, type DemoPoolId } from "@/lib/testnet";
 import type { SwapPreview } from "@/app/api/swap-preview/route";
 import { config } from "./wagmi";
 
-const configured = process.env.NEXT_PUBLIC_CHECKED_SWAP_ADDRESS;
-const checkedSwap = configured && isAddress(configured, { strict: false }) && configured.toLowerCase() !== zeroAddress
-  ? getAddress(configured) : null;
+const chainId = testnet.chain.id;
+const mintUnits = "1000";
+const sliderMaxBps = 1_000;
 
-const poolLabels = {
-  currency0: "Currency 0", currency1: "Currency 1", fee: "LP fee", tickSpacing: "Tick spacing", hooks: "Hook address",
-};
-
-type Step = "Approval" | "Swap";
+type Step = "Mint" | "Approval" | "Swap";
 type Tx = { step: Step; hash: Hash; status: "Pending" | "Confirmed" | "Failed" };
 
 function swapError(error: unknown) {
@@ -43,10 +34,10 @@ function swapError(error: unknown) {
     const revert = error.walk((cause) => cause instanceof ContractFunctionRevertedError);
     if (revert instanceof ContractFunctionRevertedError) {
       if (revert.data?.errorName === "InsufficientOutput") {
-        return "The simulated delivery was below your required output. Review the latest preview.";
+        return "The swap would deliver less than your limit allows, so CheckedSwap reverted it. Nothing was spent.";
       }
       if (revert.data?.errorName === "SenderDiscrimination") {
-        return "CheckedSwap refuses this swap because the latest verdict flagged different behavior across sender paths.";
+        return "CheckedSwap refused this pool: the hook’s latest verdict shows it treats senders differently.";
       }
     }
     return error.shortMessage;
@@ -54,12 +45,19 @@ function swapError(error: unknown) {
   return error instanceof Error ? error.message : "The transaction failed.";
 }
 
-export function SwapForm({ initialPool }: { initialPool: PoolFields }) {
-  const [fields, setFields] = useState(initialPool);
+// A limit typed in percent, held as basis points for the contract.
+function limitBps(text: string) {
+  if (!/^\d{1,3}(?:\.\d{0,2})?$/.test(text.trim())) return null;
+  const bps = Math.round(Number(text) * 100);
+  return bps <= 10_000 ? bps : null;
+}
+
+export function SwapForm({ initialPool }: { initialPool: DemoPoolId }) {
+  const [poolId, setPoolId] = useState<string>(initialPool);
   const [zeroForOne, setZeroForOne] = useState(true);
-  const [amount, setAmount] = useState("");
+  const [amount, setAmount] = useState("10");
   const [minOut, setMinOut] = useState("");
-  const [limitText, setLimitText] = useState("50");
+  const [limitText, setLimitText] = useState("1");
   const [hasWallet, setHasWallet] = useState<boolean | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const inFlight = useRef(false);
@@ -71,7 +69,7 @@ export function SwapForm({ initialPool }: { initialPool: PoolFields }) {
   const { mutate: connect, error: connectError, isPending: connecting } = useConnect();
   const { mutate: disconnect } = useDisconnect();
   const { mutate: switchChain, error: switchError, isPending: switching } = useSwitchChain();
-  const publicClient = usePublicClient({ chainId: base.id });
+  const publicClient = usePublicClient({ chainId });
 
   useEffect(() => {
     const check = () => {
@@ -82,12 +80,11 @@ export function SwapForm({ initialPool }: { initialPool: PoolFields }) {
     return () => window.removeEventListener("ethereum#initialized", check);
   }, [connectors]);
 
-  const key = parsePoolKey(fields);
-  const previewParams = key ? new URLSearchParams({
-    currency0: key.currency0, currency1: key.currency1, fee: String(key.fee),
-    tickSpacing: String(key.tickSpacing), hooks: key.hooks, zeroForOne: String(zeroForOne),
-    amount,
-  }).toString() : "";
+  const pool = demoPool(poolId) ?? demoPools[0];
+  const key = pool.key;
+  const inputToken = inputCurrency(key, zeroForOne);
+  const symbols = [tokenSymbol(key.currency0) ?? "token 0", tokenSymbol(key.currency1) ?? "token 1"];
+  const previewParams = new URLSearchParams({ pool: pool.id, zeroForOne: String(zeroForOne), amount }).toString();
   const [query, setQuery] = useState(previewParams);
   useEffect(() => {
     const timer = setTimeout(() => setQuery(previewParams), 300);
@@ -96,48 +93,46 @@ export function SwapForm({ initialPool }: { initialPool: PoolFields }) {
 
   const { data, isError, isPending, refetch } = useQuery({
     queryKey: ["swap-preview", query],
-    enabled: Boolean(query),
-    refetchInterval: 5_000,
+    refetchInterval: 8_000,
     retry: false,
     queryFn: async ({ signal }): Promise<SwapPreview> => {
       const response = await fetch(`/api/swap-preview?${query}`, { signal, cache: "no-store" });
-      if (!response.ok) throw new Error("Couldn’t refresh the Base preview.");
+      if (!response.ok) throw new Error("Couldn’t refresh the preview.");
       return response.json();
     },
   });
 
+  const onChain = account.isConnected && account.chainId === chainId;
+  const { data: balance, refetch: refetchBalance } = useQuery({
+    queryKey: ["balance", inputToken, account.address],
+    enabled: Boolean(publicClient && account.address),
+    refetchInterval: 12_000,
+    queryFn: () => publicClient!.readContract({
+      address: inputToken, abi: erc20Abi, functionName: "balanceOf", args: [account.address!],
+    }),
+  });
+
   const preview = query === previewParams && !isError ? data : undefined;
-  const limit = /^\d+$/.test(limitText) && Number(limitText) <= maxTakeBps ? Number(limitText) : null;
-  const inputDecimals = preview?.input.decimals ?? null;
-  const outputDecimals = preview?.output.decimals ?? null;
-  const minOutRaw = !minOut.trim() ? 0n : outputDecimals === null ? null : parseTokenAmount(minOut, outputDecimals, maxMinOut);
+  const limit = limitBps(limitText);
+  const input = preview?.input ?? { decimals: null, symbol: symbols[zeroForOne ? 0 : 1] };
+  const output = preview?.output ?? { decimals: null, symbol: symbols[zeroForOne ? 1 : 0] };
+  const minOutRaw = !minOut.trim() ? 0n : output.decimals === null ? null : parseTokenAmount(minOut, output.decimals, maxMinOut);
   const amountIn = preview?.amountIn ? BigInt(preview.amountIn) : null;
   const coreOut = preview?.coreOutput == null ? null : BigInt(preview.coreOutput);
+  const quoted = preview?.quotedOutput == null ? null : BigInt(preview.quotedOutput);
+  const quotedCostBps = coreOut && quoted !== null && coreOut > 0n ? Number((coreOut - quoted) * 1_000_000n / coreOut) / 100 : null;
   const required = coreOut === null || limit === null || minOutRaw === null ? null : minimumDelivery(coreOut, limit, minOutRaw);
-  const inputSymbol = preview?.input.symbol;
-  const outputSymbol = preview?.output.symbol;
-  const onBase = account.isConnected && account.chainId === base.id;
-  const canSwap = checkedSwap && onBase && key && amountIn && required !== null && (preview?.verdict === "clear" || preview?.verdict === "router-only") && !busy;
+  const gateOpen = preview?.verdict === "clear" || preview?.verdict === "router-only";
+  const short = amountIn !== null && balance !== undefined && balance < amountIn;
+  const canSwap = onChain && amountIn && required !== null && gateOpen && !short && !busy;
 
-  function displayOutput(value: bigint | string | null) {
-    if (value === null) return "Unavailable";
-    const formatted = outputDecimals === null ? String(value) : formatUnits(BigInt(value), outputDecimals);
-    return `${formatted} ${outputDecimals === null ? "raw units" : outputSymbol ?? "tokens"}`;
-  }
-
-  async function submit() {
-    if (!canSwap || !key || !amountIn || limit === null || minOutRaw === null || !account.address ||
-      !checkedSwap || !publicClient || inFlight.current) return;
-    const address = account.address;
-    const swap = { key, zeroForOne, amountIn, limit, minOut: minOutRaw };
+  async function run(action: (address: `0x${string}`, confirm: (step: Step, hash: Hash) => Promise<void>) => Promise<void>) {
+    if (!account.address || !publicClient || inFlight.current) return;
     inFlight.current = true;
     setError(null);
     setTransactions([]);
-    setBusy("Checking allowance…");
-
-    const wallet = () => getWalletClient(config, { account: address, chainId: base.id });
     const confirm = async (step: Step, hash: Hash) => {
-      setBusy(`Waiting for ${step.toLowerCase()}…`);
+      setBusy(`Waiting for ${step.toLowerCase()} to confirm`);
       setTransactions((list) => [...list, { step, hash, status: "Pending" }]);
       let cancelled = false;
       const receipt = await publicClient.waitForTransactionReceipt({
@@ -150,228 +145,215 @@ export function SwapForm({ initialPool }: { initialPool: PoolFields }) {
         },
       });
       const ok = receipt.status === "success" && !cancelled;
-      setTransactions((list) => list.map((tx) => tx.step === step ? {
-        ...tx, status: ok ? "Confirmed" : "Failed",
-      } : tx));
-      if (!ok) throw new Error(cancelled ? `${step} was replaced in the wallet.` : `${step} reverted on Base.`);
+      setTransactions((list) => list.map((tx) => tx.step === step ? { ...tx, status: ok ? "Confirmed" : "Failed" } : tx));
+      if (!ok) throw new Error(cancelled ? `${step} was replaced in the wallet.` : `${step} reverted on ${testnet.name}.`);
     };
-
     try {
-      const approval = swapApproval(swap, checkedSwap, address);
-      if (approval && await publicClient.readContract(approval.allowance) < amountIn) {
-        setBusy("Approve in your wallet…");
-        const hash = await (await wallet()).writeContract(approval.approve);
-        await confirm("Approval", hash);
-      }
-      setBusy("Simulating checked swap…");
-      const { request } = await publicClient.simulateContract({ ...checkedSwapRequest(checkedSwap, swap), account: address });
-      setBusy("Confirm swap in your wallet…");
-      await confirm("Swap", await (await wallet()).writeContract(request));
-      void refetch();
+      await action(account.address, confirm);
     } catch (err) {
       setError(swapError(err));
     } finally {
       inFlight.current = false;
       setBusy(null);
+      void refetchBalance();
     }
   }
 
-  const poolInvalid = Boolean(fields.currency0 && fields.currency1 && fields.fee && fields.tickSpacing && fields.hooks && !key);
-  const amountInvalid = Boolean(preview && amount.trim() && (!amountIn || inputDecimals === null));
+  const wallet = (address: `0x${string}`) => getWalletClient(config, { account: address, chainId });
+
+  function mint() {
+    if (input.decimals === null) return;
+    const units = parseUnits(mintUnits, input.decimals);
+    void run(async (address, confirm) => {
+      setBusy("Confirm the mint in your wallet");
+      const hash = await (await wallet(address)).writeContract({
+        address: inputToken, abi: demoTokenAbi, functionName: "mint", args: [address, units],
+      });
+      await confirm("Mint", hash);
+    });
+  }
+
+  function submit() {
+    if (!canSwap || !amountIn || limit === null || minOutRaw === null || !publicClient) return;
+    const swap = { key, zeroForOne, amountIn, limit, minOut: minOutRaw };
+    void run(async (address, confirm) => {
+      setBusy("Checking allowance");
+      const approval = swapApproval(swap, testnet.checkedSwap, address);
+      if (approval && await publicClient.readContract(approval.allowance) < amountIn) {
+        setBusy("Approve in your wallet");
+        await confirm("Approval", await (await wallet(address)).writeContract(approval.approve));
+      }
+      setBusy("Simulating the swap");
+      const { request } = await publicClient.simulateContract({ ...checkedSwapRequest(testnet.checkedSwap, swap), account: address });
+      setBusy("Confirm the swap in your wallet");
+      await confirm("Swap", await (await wallet(address)).writeContract(request));
+      void refetch();
+    });
+  }
+
+  const amountInvalid = Boolean(preview && amount.trim() && !amountIn);
   const minimumInvalid = Boolean(preview && minOutRaw === null);
   const limitInvalid = limit === null;
   const disabled = Boolean(busy);
+  const loading = query !== previewParams || isPending;
 
   return (
-    <div className="mt-8 grid items-start gap-5 lg:grid-cols-[1.2fr_1fr]">
-      <Card>
-        <CardHeader>
-          <CardTitle><h2>Swap settings</h2></CardTitle>
-          <CardDescription>Enter the Uniswap v4 pool key and the amount you want to swap.</CardDescription>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-5">
-          <FieldSet disabled={disabled} className="min-w-0">
-            <FieldLegend>Pool key</FieldLegend>
-            <FieldGroup className="grid grid-cols-2 gap-4">
-              {poolFields.map((field) => {
-                const numeric = field === "fee" || field === "tickSpacing";
-                return (
-                  <Field key={field} data-disabled={disabled} data-invalid={poolInvalid}
-                    className={cn(!numeric && "col-span-2")}>
-                    <FieldLabel htmlFor={field}>{poolLabels[field]}</FieldLabel>
-                    <Input id={field} value={fields[field]}
-                      placeholder={field === "fee" ? "500" : field === "tickSpacing" ? "10" : "0x…"}
-                      inputMode={numeric ? "numeric" : "text"}
-                      autoComplete="off" spellCheck={false}
-                      disabled={disabled} aria-invalid={poolInvalid}
-                      aria-describedby={poolInvalid ? "pool-error" : undefined}
-                      onChange={(event) => setFields({ ...fields, [field]: event.target.value.trim() })} />
-                  </Field>
-                );
-              })}
-              {poolInvalid && <FieldError id="pool-error" className="col-span-2">Check the addresses, currency order, fee and tick spacing.</FieldError>}
-            </FieldGroup>
-          </FieldSet>
-          <Separator />
-          <FieldSet disabled={disabled} className="min-w-0">
-            <FieldLegend>Trade parameters</FieldLegend>
-            <FieldGroup className="grid grid-cols-2 gap-4">
-              <Field data-disabled={disabled} className="min-w-0 col-span-2">
-                <FieldTitle id="direction-label">Direction</FieldTitle>
-                <ToggleGroup type="single" value={String(zeroForOne)} disabled={disabled}
-                  aria-labelledby="direction-label" variant="outline"
-                  className="flex-wrap"
-                  onValueChange={(value) => { if (value) setZeroForOne(value === "true"); }}>
-                  <ToggleGroupItem type="button" value="true">Currency 0 → 1</ToggleGroupItem>
-                  <ToggleGroupItem type="button" value="false">Currency 1 → 0</ToggleGroupItem>
-                </ToggleGroup>
-                {key && (
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    {inputSymbol ?? <CopyHex label="input token address" value={inputCurrency(key, zeroForOne)} />}
-                    <span aria-hidden="true">→</span>
-                    {outputSymbol ?? <CopyHex label="output token address" value={outputCurrency(key, zeroForOne)} />}
-                  </div>
-                )}
-              </Field>
-              <Field data-disabled={disabled} data-invalid={amountInvalid}>
-                <FieldLabel htmlFor="amount-in">Amount in{inputSymbol ? ` (${inputSymbol})` : ""}</FieldLabel>
-                <Input id="amount-in" value={amount} placeholder="0.0" inputMode="decimal" maxLength={300}
-                  disabled={disabled} aria-invalid={amountInvalid}
-                  aria-describedby={amountInvalid ? "amount-error" : undefined}
-                  onChange={(event) => setAmount(event.target.value)} />
-                {amountInvalid && <FieldError id="amount-error">
-                  {inputDecimals === null ? "Token decimals are unavailable." : "Enter a positive amount in the token’s supported precision."}
-                </FieldError>}
-              </Field>
-              <Field data-disabled={disabled} data-invalid={minimumInvalid}>
-                <FieldLabel htmlFor="min-out">Minimum output{outputSymbol ? ` (${outputSymbol})` : ""}</FieldLabel>
-                <Input id="min-out" value={minOut} placeholder="Optional" inputMode="decimal" maxLength={300}
-                  disabled={disabled} aria-invalid={minimumInvalid}
-                  aria-describedby={minimumInvalid ? "minimum-error" : undefined}
-                  onChange={(event) => setMinOut(event.target.value)} />
-                {minimumInvalid && <FieldError id="minimum-error">
-                  {outputDecimals === null ? "Token decimals are unavailable." : "Enter a valid minimum in the token’s supported precision."}
-                </FieldError>}
-              </Field>
-              <Field data-disabled={disabled} data-invalid={limitInvalid} className="col-span-2">
-                <div className="flex items-center justify-between gap-3">
-                  <FieldLabel htmlFor="take-bps">Max take (bps)</FieldLabel>
-                  <Input id="take-bps" className="w-24" type="number" min={0} max={maxTakeBps} step={1}
-                    value={limitText} disabled={disabled} aria-invalid={limitInvalid} aria-describedby="take-help"
-                    onChange={(event) => setLimitText(event.target.value)} />
-                </div>
-                <Slider aria-label="Max take in basis points" aria-describedby="take-help" aria-invalid={limitInvalid}
-                  min={0} max={maxTakeBps} step={1} value={[limit ?? 0]} disabled={disabled} className="py-2"
-                  onValueChange={([value]) => setLimitText(String(value))} />
-                {limitInvalid ? <FieldError id="take-help">Enter a whole number from 0 to 10,000 bps.</FieldError> : (
-                  <FieldDescription id="take-help">{formatUnits(BigInt(limit), 2)}% below hookless output</FieldDescription>
-                )}
-              </Field>
-            </FieldGroup>
-          </FieldSet>
-        </CardContent>
-      </Card>
+    <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:gap-14">
+      <FieldGroup>
+        <Field data-disabled={disabled}>
+          <FieldTitle id="pool-label">Demo pool</FieldTitle>
+          <ToggleGroup type="single" value={pool.id} disabled={disabled} aria-labelledby="pool-label" variant="outline"
+            className="flex-wrap" onValueChange={(value) => { if (value) setPoolId(value); }}>
+            {demoPools.map(({ id, name }) => <ToggleGroupItem type="button" key={id} value={id}>{name}</ToggleGroupItem>)}
+          </ToggleGroup>
+          <FieldDescription>
+            {pool.behaviour} <Link href={`/hook/${key.hooks}`} className="link text-foreground">Read its verdict</Link>
+          </FieldDescription>
+        </Field>
 
-      <Card className="min-w-0">
-        <CardHeader>
-          <CardTitle><h2>Live preview</h2></CardTitle>
-          <CardDescription>
-            {preview ? `Base block ${BigInt(preview.blockNumber).toLocaleString("en-US")}` : "Enter a pool key and an amount to see the preview."}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-4">
-          <div className="flex flex-col gap-3" aria-live="polite">
-            <dl className="flex flex-col gap-3">
-              <div>
-                <dt className="text-muted-foreground">CoreSim hookless output</dt>
-                <dd className="font-mono wrap-anywhere">{amountIn ? displayOutput(coreOut) : "—"}</dd>
-              </div>
-              <div>
-                <dt className="text-muted-foreground">V4Quoter quote</dt>
-                <dd className="font-mono wrap-anywhere">{amountIn ? displayOutput(preview?.quotedOutput ?? null) : "—"}</dd>
-              </div>
-            </dl>
-            <Separator />
-            <dl>
-              <dt className="font-medium">The swap reverts if you receive less than</dt>
-              <dd className="mt-1 font-mono font-semibold wrap-anywhere">{required === null ? "—" : displayOutput(required)}</dd>
-            </dl>
+        <Field data-disabled={disabled}>
+          <FieldTitle id="direction-label">Direction</FieldTitle>
+          <ToggleGroup type="single" value={String(zeroForOne)} disabled={disabled} aria-labelledby="direction-label"
+            variant="outline" className="flex-wrap" onValueChange={(value) => { if (value) setZeroForOne(value === "true"); }}>
+            <ToggleGroupItem type="button" value="true">{symbols[0]} to {symbols[1]}</ToggleGroupItem>
+            <ToggleGroupItem type="button" value="false">{symbols[1]} to {symbols[0]}</ToggleGroupItem>
+          </ToggleGroup>
+        </Field>
+
+        <div className="grid gap-5 sm:grid-cols-2">
+          <Field data-disabled={disabled} data-invalid={amountInvalid || short}>
+            <FieldLabel htmlFor="amount-in">Amount of {input.symbol}</FieldLabel>
+            <Input id="amount-in" value={amount} placeholder="0.0" inputMode="decimal" maxLength={300} className="measured"
+              disabled={disabled} aria-invalid={amountInvalid || short} aria-describedby="amount-help"
+              onChange={(event) => setAmount(event.target.value)} />
+            {amountInvalid ? <FieldError id="amount-help">Enter a positive amount.</FieldError> : (
+              <FieldDescription id="amount-help">
+                {balance === undefined ? "Connect a wallet to see your balance."
+                  : <>You hold <Amount raw={balance} token={input} />{short && ". Mint some test tokens below"}.</>}
+              </FieldDescription>
+            )}
+          </Field>
+          <Field data-disabled={disabled} data-invalid={minimumInvalid}>
+            <FieldLabel htmlFor="min-out">Minimum {output.symbol}, optional</FieldLabel>
+            <Input id="min-out" value={minOut} placeholder="No minimum" inputMode="decimal" maxLength={300} className="measured"
+              disabled={disabled} aria-invalid={minimumInvalid} aria-describedby={minimumInvalid ? "minimum-error" : undefined}
+              onChange={(event) => setMinOut(event.target.value)} />
+            {minimumInvalid && <FieldError id="minimum-error">Enter a valid amount.</FieldError>}
+          </Field>
+        </div>
+
+        <Field data-disabled={disabled} data-invalid={limitInvalid}>
+          <div className="flex items-center justify-between gap-3">
+            <FieldLabel htmlFor="max-cost">Most the hook may cost you, in %</FieldLabel>
+            <Input id="max-cost" className="measured w-24 text-right" inputMode="decimal" value={limitText} disabled={disabled}
+              aria-invalid={limitInvalid} aria-describedby="limit-help" onChange={(event) => setLimitText(event.target.value)} />
           </div>
-          {required !== null && <p className="text-xs text-muted-foreground">
-            This threshold uses the preview block. CheckedSwap recalculates it from pool state when your swap executes.
-          </p>}
-          {key && (query !== previewParams || isPending) && (
-            <p role="status" className="flex items-center gap-2 text-muted-foreground"><Spinner aria-hidden="true" /> Loading Base preview…</p>
+          <Slider aria-label="Most the hook may cost you, in percent" aria-describedby="limit-help" min={0} max={sliderMaxBps} step={5}
+            value={[Math.min(limit ?? 0, sliderMaxBps)]} disabled={disabled} className="py-2"
+            onValueChange={([value]) => setLimitText((value / 100).toFixed(2))} />
+          {limitInvalid ? <FieldError id="limit-help">Enter a percentage from 0 to 100, with at most two decimals.</FieldError> : (
+            <FieldDescription id="limit-help" title={`${numberFormat.format(limit)} bps`}>
+              Hook cost is measured against a re-run of your swap without the hook. Fee taker costs 3%, so a 1% limit reverts it.
+            </FieldDescription>
           )}
-          {key && isError && <Alert variant="destructive"><AlertTitle>Couldn’t refresh the Base preview</AlertTitle></Alert>}
-          {preview?.verdict === "flagged" && (
+        </Field>
+      </FieldGroup>
+
+      <div className="flex min-w-0 flex-col gap-5">
+      <section aria-labelledby="preview" className="panel min-w-0 overflow-hidden">
+        <header className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b px-4 py-3 sm:px-5">
+          <h2 id="preview" className="text-base tracking-normal">Preview</h2>
+          <p className="text-sm text-muted-foreground" role="status">
+            {loading ? <span className="inline-flex items-center gap-2"><Spinner aria-hidden="true" /> Reading {testnet.name}</span>
+              : preview ? <>{testnet.name} block <span className="measured">{numberFormat.format(BigInt(preview.blockNumber))}</span></>
+                : "Preview unavailable"}
+          </p>
+        </header>
+        <dl className="divide-y" aria-live="polite">
+          <ReceiptRow label="Re-run without the hook">
+            {coreOut === null ? "n/a" : <Amount raw={coreOut} token={output} />}
+          </ReceiptRow>
+          <ReceiptRow label="Quoted with the hook" note={quotedCostBps === null ? undefined : <>hook cost <Cost bps={quotedCostBps} /></>}>
+            {quoted === null ? "n/a" : <Amount raw={quoted} token={output} />}
+          </ReceiptRow>
+        </dl>
+        <div className="flex flex-col gap-1 border-t bg-sunken px-4 py-4 sm:px-5" data-threshold>
+          <p className="text-sm text-muted-foreground">The swap reverts if you receive less than</p>
+          <p className="reading text-2xl sm:text-3xl">{required === null ? "n/a" : <Amount raw={required} token={output} />}</p>
+          <p className="text-xs text-muted-foreground">
+            Worked out from this block. CheckedSwap recalculates it from the pool state when your swap executes.
+          </p>
+        </div>
+      </section>
+
+        <div className="flex flex-col gap-3">
+          {isError && <Alert variant="destructive"><AlertTitle>Couldn’t refresh the preview from {testnet.name}</AlertTitle></Alert>}
+          {preview?.verdict === "refused" && (
             <Alert variant="destructive">
-              <AlertTitle>Sender discrimination flagged</AlertTitle>
-              <AlertDescription>The latest probe measured different behavior across sender paths. CheckedSwap can refuse flagged swaps, and signing is disabled here.</AlertDescription>
+              <AlertTitle>CheckedSwap refuses this pool</AlertTitle>
+              <AlertDescription>The hook’s latest verdict shows it treats senders differently, so the contract reverts before swapping. Pick another demo pool to send a swap.</AlertDescription>
             </Alert>
           )}
           {preview?.verdict === "router-only" && (
             <Alert>
               <AlertTitle>This hook only accepts UniversalRouter</AlertTitle>
-              <AlertDescription>The latest probe on this pool was refused from a fresh address and completed through UniversalRouter. CheckedSwap routes your swap the same way and still enforces your take limit.</AlertDescription>
+              <AlertDescription>CheckedSwap sends your swap through UniversalRouter and still enforces your limit.</AlertDescription>
             </Alert>
           )}
-          {preview?.verdict === "unavailable" && (
-            <Alert><AlertTitle>The latest ProbeVerifier verdict is unavailable</AlertTitle></Alert>
+          {preview?.verdict === "unavailable" && <Alert><AlertTitle>The hook’s latest verdict could not be read</AlertTitle></Alert>}
+          {!account.isConnected && hasWallet === false && (
+            <Alert>
+              <AlertTitle>No browser wallet found</AlertTitle>
+              <AlertDescription>The preview works without one. To send the swap, open this page in a browser with an Ethereum wallet.</AlertDescription>
+            </Alert>
           )}
 
-        </CardContent>
-        <CardFooter className="flex flex-col items-stretch gap-3">
-          <div className="flex flex-col gap-3">
-            {account.isConnected && (
-              <div className="flex items-center justify-between gap-3">
-                {account.address && <CopyHex label="wallet address" value={account.address} />}
-                <Button variant="ghost" size="sm" disabled={Boolean(busy)} onClick={() => disconnect()}>Disconnect</Button>
-              </div>
-            )}
-            {!account.isConnected && hasWallet === false && (
-              <Alert>
-                <Wallet aria-hidden="true" />
-                <AlertTitle>No injected wallet detected.</AlertTitle>
-                <AlertDescription>Open this page in a browser with an Ethereum wallet.</AlertDescription>
-              </Alert>
-            )}
-            {!account.isConnected && hasWallet && (
-              <Button variant="outline" className="w-full" disabled={connecting} onClick={() => connect({ connector: connectors[0] })}>
-                {connecting && <Spinner data-icon="inline-start" aria-hidden="true" />}
-                {connecting ? "Connecting…" : "Connect browser wallet"}
-              </Button>
-            )}
-            {account.isConnected && !onBase && (
-              <Button variant="outline" className="w-full" disabled={switching || Boolean(busy)} onClick={() => switchChain({ chainId: base.id })}>
-                {switching && <Spinner data-icon="inline-start" aria-hidden="true" />}
-                {switching ? "Switching…" : "Wrong network · Switch to Base"}
-              </Button>
-            )}
-            <Button className="w-full" disabled={!canSwap} onClick={() => void submit()}>
-              {busy && <Spinner data-icon="inline-start" aria-hidden="true" />}
-              <span aria-live="polite">{busy ?? (!checkedSwap ? "CheckedSwap is not deployed yet" : "Review checked swap")}</span>
+          {account.isConnected && account.address && (
+            <div className="flex items-center justify-between gap-3 text-sm">
+              <span>Connected as <span className="measured" title={account.address}>{shortAddress(account.address)}</span></span>
+              <Button variant="ghost" size="sm" disabled={disabled} onClick={() => disconnect()}>Disconnect</Button>
+            </div>
+          )}
+          {!account.isConnected && hasWallet && (
+            <Button variant="outline" disabled={connecting} onClick={() => connect({ connector: connectors[0] })}>
+              {connecting && <Spinner data-icon="inline-start" aria-hidden="true" />}
+              {connecting ? "Connecting" : "Connect browser wallet"}
             </Button>
-          </div>
+          )}
+          {account.isConnected && !onChain && (
+            <Button variant="outline" disabled={switching || disabled} onClick={() => switchChain({ chainId })}>
+              {switching && <Spinner data-icon="inline-start" aria-hidden="true" />}
+              {switching ? "Switching" : `Switch your wallet to ${testnet.name}`}
+            </Button>
+          )}
+          {onChain && (
+            <Button variant="outline" disabled={disabled || input.decimals === null} onClick={mint}>
+              Mint {numberFormat.format(Number(mintUnits))} test {input.symbol}
+            </Button>
+          )}
+          <Button size="lg" disabled={!canSwap} onClick={submit}>
+            {busy && <Spinner data-icon="inline-start" aria-hidden="true" />}
+            <span aria-live="polite">{busy ?? "Approve and swap"}</span>
+          </Button>
 
           {transactions.length > 0 && (
-            <ul className="flex flex-col gap-2" aria-live="polite">
+            <ul className="flex flex-col divide-y text-sm" aria-live="polite">
               {transactions.map(({ step, hash, status }) => (
-                <li key={step} className="flex items-center justify-between gap-3">
-                  <span>{step} · {status}</span>
-                  <CopyHex value={hash} label={`${step.toLowerCase()} transaction`} newTab href={`https://basescan.org/tx/${hash}`} />
+                <li key={step} className="flex items-center justify-between gap-3 py-2">
+                  <span>{step}: {status.toLowerCase()}</span>
+                  <a href={`${testnet.explorer}/tx/${hash}`} target="_blank" rel="noreferrer" className="link measured">{shortAddress(hash)}</a>
                 </li>
               ))}
             </ul>
           )}
           {(error || connectError || switchError) && (
             <Alert variant="destructive">
-              <AlertTitle>Wallet action failed</AlertTitle>
+              <AlertTitle>That did not go through</AlertTitle>
               <AlertDescription>{error ?? swapError(connectError ?? switchError)}</AlertDescription>
             </Alert>
           )}
-        </CardFooter>
-      </Card>
+        </div>
+      </div>
     </div>
   );
 }

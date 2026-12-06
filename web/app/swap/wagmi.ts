@@ -1,11 +1,11 @@
 import { createConfig, http } from "wagmi";
-import { base } from "wagmi/chains";
 import { injected } from "wagmi/connectors/injected";
+import { testnet } from "@/lib/testnet";
 
 export const config = createConfig({
-  chains: [base],
+  chains: [testnet.chain],
   connectors: [injected()],
-  transports: { [base.id]: http("https://base-rpc.publicnode.com") },
+  transports: { [testnet.chain.id]: http(testnet.rpcUrl) },
   multiInjectedProviderDiscovery: false,
   ssr: true,
 });
