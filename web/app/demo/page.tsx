@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tile } from "@/components/visuals";
+import { agentName, shortAgentName } from "@/lib/agents";
 import { numberFormat, shortAddress } from "@/lib/format";
 import { readDemoVerdicts, testnet } from "@/lib/testnet";
 
@@ -40,6 +41,11 @@ async function Verdicts() {
                 <div className="flex min-w-0 flex-col gap-1">
                   <h2 className="text-2xl font-semibold tracking-[-0.03em] sm:text-3xl">{pool.name}</h2>
                   <p className="text-sm text-muted-foreground">{pool.behaviour}</p>
+                  {verdict && (
+                    <p className="text-xs text-muted-foreground">
+                      probed by <Link className="link measured" href={`/agents/${verdict.prober.toLowerCase()}`} title={agentName(verdict.prober)}>{shortAgentName(verdict.prober)}</Link>
+                    </p>
+                  )}
                 </div>
                 <div className="flex shrink-0 flex-row flex-wrap items-center gap-2 sm:flex-col sm:items-end">
                   {verdict ? <VerdictChip verdict={verdict} /> : <Badge variant="secondary" size="lg">No verdict yet</Badge>}

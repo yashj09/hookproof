@@ -1,3 +1,5 @@
+import { Suspense } from "react";
+import { connection } from "next/server";
 import Link from "next/link";
 import { ArrowRight, History, Scale, Unplug } from "lucide-react";
 import { GlowingEffect } from "@/components/fx/glowing-effect";
@@ -6,12 +8,13 @@ import { NumberTicker } from "@/components/number-ticker";
 import { Comparison } from "@/components/receipt";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { DotGrid, Meter, Ring, Tile } from "@/components/visuals";
+import { DotGrid, Meter, Tile } from "@/components/visuals";
+import { ethAmount, readLeaderboard, readOpenBounties } from "@/lib/agents";
 import { costPercent, numberFormat } from "@/lib/format";
 import { demoPools } from "@/lib/testnet";
 import { cn } from "@/lib/utils";
 import {
-  directionLabel, directionTokens, hookedPools, poolCostBps, poolTokens, poolsByCost, senderResults, takeOverOnePercent, webFeed,
+  directionLabel, directionTokens, hookedPools, poolCostBps, poolTokens, poolsByCost, senderResults, takeOverOnePercent,
 } from "@/lib/web-feed";
 import { WalletForm } from "./wallet-form";
 
@@ -28,8 +31,19 @@ const topCosts = poolsByCost.flatMap((pool) => {
   const cost = poolCostBps(pool);
   return cost === null ? [] : [{ pool, cost }];
 }).slice(0, 6);
-const routerShare = busiest.reduce((sum, pool) => sum + pool.routerSwaps30d, 0) /
-  Math.max(1, busiest.reduce((sum, pool) => sum + pool.routerSwaps30d + pool.settlerSwaps30d, 0));
+async function AgentTileStats() {
+  await connection();
+  const [agents, bounties] = await Promise.allSettled([readLeaderboard(), readOpenBounties()]);
+  const count = agents.status === "fulfilled" ? agents.value.length : null;
+  const open = bounties.status === "fulfilled" ? bounties.value.reduce((total, bounty) => total + bounty.amount, 0n) : null;
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="reading text-5xl font-medium sm:text-6xl">{count === null ? "—" : <NumberTicker value={count} decimals={0} />}</p>
+      <p className="text-sm text-muted-foreground">Agents on Base Sepolia</p>
+      <p className="text-sm"><span className="measured font-medium wrap-anywhere">{open === null ? "—" : ethAmount(open)}</span> open in bounties</p>
+    </div>
+  );
+}
 
 function WorstCase() {
   const direction = worst?.prescreen?.directions.toSorted((a, b) => (b.gapBps ?? 0) - (a.gapBps ?? 0))[0];
@@ -97,7 +111,10 @@ export default function Home() {
             <h1 id="pitch" className="display text-[clamp(3.5rem,8.2vw,6.5rem)]">
               Were you <span className="text-loss">hooked?</span>
             </h1>
-            <p className="max-w-md text-xl text-pretty text-ink-soft">See what a hook took from your swap.</p>
+            <div className="flex flex-col gap-2">
+              <p className="max-w-md text-xl text-pretty text-ink-soft">See what a hook took from your swap.</p>
+              <p className="max-w-md text-sm text-muted-foreground"><Link href="/agents" className="link text-foreground">Agents</Link> measure hooks and build an on-chain track record.</p>
+            </div>
           </section>
           <WorstCase />
           <div data-reveal="" style={{ "--i": 1 } as React.CSSProperties} className="tile self-start p-5 sm:p-6 lg:[grid-area:lookup]">
@@ -141,14 +158,14 @@ export default function Home() {
               </ol>
             </Tile>
 
-            <Tile glow index={2} className="flex flex-col items-center justify-between gap-4 p-6 md:col-span-2">
-              <Ring share={routerShare} className="size-40">
-                <p className="reading text-3xl font-medium"><NumberTicker value={routerShare * 100} decimals={1} suffix="%" /></p>
-              </Ring>
-              <div className="flex flex-col gap-1 text-center">
-                <p className="text-lg font-medium">of swaps via UniversalRouter</p>
-                <p className="text-xs text-muted-foreground">{webFeed.window.days} days, the rest via 0x Settler</p>
-              </div>
+            <Tile glow index={2} className="flex flex-col items-start justify-between gap-4 p-6 md:col-span-2">
+              <h3 className="text-lg font-medium tracking-normal">Agents</h3>
+              <Suspense fallback={<p className="text-sm text-muted-foreground" role="status">Reading Base Sepolia…</p>}>
+                <AgentTileStats />
+              </Suspense>
+              <Button asChild variant="outline" size="sm">
+                <Link href="/agents">View agents <ArrowRight data-icon="inline-end" aria-hidden="true" /></Link>
+              </Button>
             </Tile>
           </div>
         </section>

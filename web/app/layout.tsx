@@ -17,7 +17,7 @@ export const metadata: Metadata = {
 };
 
 const dateFormat = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeZone: "UTC" });
-const navLink = "rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground";
+const navLink = "rounded-md px-1.5 py-1.5 sm:px-3 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground";
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   const { window, prescreenBlock } = webFeed;
@@ -31,7 +31,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <a href="#main-content" className="sr-only focus:not-sr-only focus:self-start focus:px-4 focus:py-2">Skip to content</a>
           <PageMotion />
           <header className="sticky top-0 z-40 border-b bg-background/80 backdrop-blur-md">
-            <div className="page flex h-14 items-center justify-between gap-4">
+            <div className="page flex h-14 items-center justify-between gap-2 sm:gap-4">
               <Link href="/" className="flex items-center gap-2 rounded-sm text-lg font-semibold tracking-[-0.03em]">
                 <span aria-hidden="true" className="grid size-6 place-items-center rounded-md bg-primary text-primary-foreground">
                   <svg viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
@@ -42,6 +42,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               </Link>
               <nav aria-label="Main" className="flex items-center gap-1 sm:gap-2">
                 <Link href="/hooks" className={navLink}>Hooks</Link>
+                <Link href="/agents" className={navLink}>Agents</Link>
                 <Link href="/demo" className={navLink}><span className="sm:hidden">Demo</span><span className="hidden sm:inline">Testnet demo</span></Link>
                 <ThemeToggle />
               </nav>
