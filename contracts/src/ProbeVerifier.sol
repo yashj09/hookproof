@@ -7,9 +7,10 @@ import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
 import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
 import {PoolId} from "@uniswap/v4-core/src/types/PoolId.sol";
 import {Clones} from "openzeppelin-contracts/contracts/proxy/Clones.sol";
+import {Chains} from "./Chains.sol";
 import {HookBond} from "./HookBond.sol";
 import {ProbeProxy} from "./ProbeProxy.sol";
-import {RouterProbe, IUniversalRouter, IPermit2, BASE_ROUTER, BASE_PERMIT2} from "./RouterProbe.sol";
+import {RouterProbe, IUniversalRouter, IPermit2} from "./RouterProbe.sol";
 import {ProbeSwap, SwapRequest, TransientLock} from "./ProbeSwap.sol";
 import {
     IVerdictRegistry,
@@ -33,10 +34,10 @@ contract ProbeVerifier is IVerdictRegistry, TransientLock {
     using ProbeSwap for SwapRequest;
     using Clones for address;
 
-    IPoolManager public constant POOL_MANAGER = IPoolManager(0x498581fF718922c3f8e6A244956aF099B2652b2b);
-    IV4Quoter public constant QUOTER = IV4Quoter(0x0d5e0F971ED27FBfF6c2837bf31316121532048D);
-    IUniversalRouter public constant ROUTER = BASE_ROUTER;
-    IPermit2 public constant PERMIT2 = BASE_PERMIT2;
+    IPoolManager public immutable POOL_MANAGER = IPoolManager(Chains.poolManager());
+    IV4Quoter public immutable QUOTER = IV4Quoter(Chains.quoter());
+    IUniversalRouter public immutable ROUTER = IUniversalRouter(Chains.universalRouter());
+    IPermit2 public constant PERMIT2 = IPermit2(Chains.PERMIT2);
     uint8 public constant QUOTER_REFUSED = 1;
     uint8 public constant ROUTER_REFUSED = ROUTER_PATH_REFUSED;
     uint8 public constant FRESH_REFUSED = FRESH_PATH_REFUSED;

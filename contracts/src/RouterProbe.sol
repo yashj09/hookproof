@@ -5,6 +5,7 @@ import {SafeCast} from "@uniswap/v4-core/src/libraries/SafeCast.sol";
 import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
 import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
 import {ERC20} from "solmate/src/tokens/ERC20.sol";
+import {Chains} from "./Chains.sol";
 import {SafeTransferLib} from "solmate/src/utils/SafeTransferLib.sol";
 import {ProbeSwap, SwapRequest} from "./ProbeSwap.sol";
 
@@ -26,9 +27,6 @@ interface IPermit2 {
     function approve(address token, address spender, uint160 amount, uint48 expiration) external;
 }
 
-IUniversalRouter constant BASE_ROUTER = IUniversalRouter(0x6fF5693b99212Da76ad316178A184AB56D299b43);
-IPermit2 constant BASE_PERMIT2 = IPermit2(0x000000000022D473030F116dDEE9F6B43aC78BA3);
-
 contract RouterProbe {
     using ProbeSwap for SwapRequest;
     using SafeTransferLib for ERC20;
@@ -41,6 +39,8 @@ contract RouterProbe {
     bytes1 private constant TAKE = 0x0e;
 
     address private immutable controller = msg.sender;
+    IUniversalRouter private immutable router = IUniversalRouter(Chains.universalRouter());
+    IPermit2 private constant PERMIT2 = IPermit2(Chains.PERMIT2);
 
     error Unauthorized();
     error InvalidObservation();
@@ -58,11 +58,11 @@ contract RouterProbe {
         address token = Currency.unwrap(input);
         uint256 inputBaseline;
         if (input.isAddressZero()) {
-            inputBaseline = address(BASE_ROUTER).balance;
+            inputBaseline = address(router).balance;
         } else {
             inputBaseline = input.balanceOf(address(this)) - request.amountIn;
-            ERC20(token).safeApprove(address(BASE_PERMIT2), request.amountIn);
-            BASE_PERMIT2.approve(token, address(BASE_ROUTER), request.amountIn, uint48(block.timestamp));
+            ERC20(token).safeApprove(address(PERMIT2), request.amountIn);
+            PERMIT2.approve(token, address(router), request.amountIn, uint48(block.timestamp));
         }
 
         Currency output = request.output();
@@ -75,8 +75,8 @@ contract RouterProbe {
         if (input.isAddressZero()) {
             _refundNative(inputBaseline, recipient);
         } else {
-            ERC20(token).safeApprove(address(BASE_PERMIT2), 0);
-            BASE_PERMIT2.approve(token, address(BASE_ROUTER), 0, 0);
+            ERC20(token).safeApprove(address(PERMIT2), 0);
+            PERMIT2.approve(token, address(router), 0, 0);
             uint256 refund = input.balanceOf(address(this)) - inputBaseline;
             if (refund != 0 && recipient != address(this)) input.transfer(recipient, refund);
         }
@@ -97,7 +97,7 @@ contract RouterProbe {
         commands[0] = abi.encode(actionCodes, actions);
 
         // The swap slippage check exposes the caller delta before any output token transfer.
-        try BASE_ROUTER.execute{value: msg.value}(abi.encodePacked(V4_SWAP), commands, block.timestamp) {
+        try router.execute{value: msg.value}(abi.encodePacked(V4_SWAP), commands, block.timestamp) {
             revert InvalidObservation();
         } catch (bytes memory reason) {
             amountOut = _observedOutput(reason);
@@ -113,17 +113,17 @@ contract RouterProbe {
         }
         actions[0] = abi.encode(swapParams);
         commands[0] = abi.encode(actionCodes, actions);
-        BASE_ROUTER.execute{value: msg.value}(abi.encodePacked(V4_SWAP), commands, block.timestamp);
+        router.execute{value: msg.value}(abi.encodePacked(V4_SWAP), commands, block.timestamp);
     }
 
     function _refundNative(uint256 baseline, address recipient) private {
         // Return only this swap's unspent value. A sweep could include the router's existing balance.
-        uint256 refund = address(BASE_ROUTER).balance - baseline;
+        uint256 refund = address(router).balance - baseline;
         if (refund == 0) return;
         if (refund > msg.value) revert InvalidNativeRefund();
         bytes[] memory inputs = new bytes[](1);
         inputs[0] = abi.encode(address(0), recipient, refund);
-        BASE_ROUTER.execute(abi.encodePacked(TRANSFER), inputs, block.timestamp);
+        router.execute(abi.encodePacked(TRANSFER), inputs, block.timestamp);
     }
 
     function _observedOutput(bytes memory reason) private pure returns (uint128) {
