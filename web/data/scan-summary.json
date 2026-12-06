@@ -1,0 +1,234 @@
+{
+  "rpcHost": "base-rpc.publicnode.com",
+  "windowDays": 30,
+  "fromBlock": 53551473,
+  "toBlock": 66469588,
+  "fromTime": "2026-11-05T15:24:53.000Z",
+  "toTime": "2026-12-05T15:24:53.000Z",
+  "initializeFromBlock": 53225863,
+  "swapLogs": 9828974,
+  "poolsWithSwaps": 94162,
+  "keysFromInitializeLogs": 46944,
+  "keysFromPositionManager": 21659,
+  "keysFromReceipts": 64,
+  "unresolvedPools": 25495,
+  "unresolvedSwaps": 256435,
+  "unresolvedRoutedSwaps": 83490,
+  "hooklessPools": 27349,
+  "hooklessSwaps": 4779699,
+  "hookedPools": 41318,
+  "hookedPoolsListed": 3000,
+  "hooks": 4853,
+  "routedPools": 29406,
+  "routerSwaps": 2430096,
+  "settlerSwaps": 166878,
+  "otherSwaps": 2195866,
+  "ethUsd": 1300.9874,
+  "settlers": [
+    {
+      "address": "0x103502909141f7025a94b7b99a276dcd128e21a8",
+      "source": "0x Deployer prev(2)",
+      "hookedSwaps": 164717,
+      "allSwaps": 330285
+    },
+    {
+      "address": "0xce96d2599831e37d2edc5831b42572ab5c469c0b",
+      "source": "0x Deployer prev(4)",
+      "hookedSwaps": 1487,
+      "allSwaps": 3145
+    },
+    {
+      "address": "0x4599d72fea47e1a9e85dd561cbfd222496c4e809",
+      "source": "bytecode dispatches Settler.execute (0x1fff991f)",
+      "hookedSwaps": 420,
+      "allSwaps": 9694
+    },
+    {
+      "address": "0x7130a552999c7e2cae6b38f9336e90c457abd47d",
+      "source": "0x Deployer ownerOf(2)",
+      "hookedSwaps": 139,
+      "allSwaps": 417
+    },
+    {
+      "address": "0x92f5b5d875ec9f6cc123aeb36a5153575539c547",
+      "source": "bytecode dispatches Settler.execute (0x1fff991f)",
+      "hookedSwaps": 94,
+      "allSwaps": 7544
+    },
+    {
+      "address": "0x195a2e68f4e1d278dd1307b327ea5664b97b6731",
+      "source": "0x Deployer prev(3)",
+      "hookedSwaps": 21,
+      "allSwaps": 185
+    },
+    {
+      "address": "0x4623be8e66e455b6954dd46149a0585dddbc6c87",
+      "source": "bytecode dispatches Settler.execute (0x1fff991f)",
+      "hookedSwaps": 0,
+      "allSwaps": 49134
+    },
+    {
+      "address": "0xd2b81b80a389d59a176337e484c249ae8fe2cb17",
+      "source": "bytecode dispatches Settler.execute (0x1fff991f)",
+      "hookedSwaps": 0,
+      "allSwaps": 8011
+    },
+    {
+      "address": "0xe8f18ae944e0380b87bd641031a385c27d1014de",
+      "source": "bytecode dispatches Settler.execute (0x1fff991f)",
+      "hookedSwaps": 0,
+      "allSwaps": 6709
+    },
+    {
+      "address": "0x79608c10f754c94d7ac218cb475396875e25835b",
+      "source": "0x Deployer ownerOf(4)",
+      "hookedSwaps": 0,
+      "allSwaps": 1
+    },
+    {
+      "address": "0xb217f16bfc6ca3e5ce3b17ee4beb71fdd0709f9f",
+      "source": "0x Deployer ownerOf(3)",
+      "hookedSwaps": 0,
+      "allSwaps": 0
+    },
+    {
+      "address": "0x7d19077317b7574cd01aafa143e5e09f0f4df466",
+      "source": "0x Deployer ownerOf(5)",
+      "hookedSwaps": 0,
+      "allSwaps": 0
+    },
+    {
+      "address": "0x8f526001400b4dbc2b05510f95157e748e645c5c",
+      "source": "0x Deployer prev(5)",
+      "hookedSwaps": 0,
+      "allSwaps": 0
+    }
+  ],
+  "topHookedSenders": [
+    {
+      "address": "0x6ff5693b99212da76ad316178a184ab56d299b43",
+      "swaps": 2430096,
+      "label": "UniversalRouter"
+    },
+    {
+      "address": "0xfdf682f51fe81aa4898f0ae2163d8a55c127fbc7",
+      "swaps": 512890,
+      "label": "other"
+    },
+    {
+      "address": "0x103502909141f7025a94b7b99a276dcd128e21a8",
+      "swaps": 164717,
+      "label": "0x Settler"
+    },
+    {
+      "address": "0x8f10b468b06c6fd214b65f87778827f7d113f996",
+      "swaps": 144095,
+      "label": "other"
+    },
+    {
+      "address": "0xf849e0d4a7a1d74cb278361ff29967dfb5a22c67",
+      "swaps": 115099,
+      "label": "other"
+    },
+    {
+      "address": "0x563203867b12cf2405f415042db11f6fa9fb937b",
+      "swaps": 107428,
+      "label": "other"
+    },
+    {
+      "address": "0xb88bb63113b50ff258138d8349e8521e2bf43654",
+      "swaps": 80529,
+      "label": "other"
+    },
+    {
+      "address": "0xd8ba9d1a99fc21f0eca24e9b85737c28a194a4e2",
+      "swaps": 75502,
+      "label": "other"
+    },
+    {
+      "address": "0xce4da59f7858105418216274415a5a6f10d5bb70",
+      "swaps": 68757,
+      "label": "other"
+    },
+    {
+      "address": "0x5c40d83c6361aef9604c3d9a20d8452d496035eb",
+      "swaps": 46588,
+      "label": "other"
+    },
+    {
+      "address": "0x0005ea38eb0a69d1253508ebdbdb9ea8cb26b5ef",
+      "swaps": 46503,
+      "label": "other"
+    },
+    {
+      "address": "0xc8d077444625eb300a427a6dfb2b1dbf9b159040",
+      "swaps": 38501,
+      "label": "other"
+    },
+    {
+      "address": "0x0469a4bd3724dc86c9542f4694c976da13c450c0",
+      "swaps": 38200,
+      "label": "other"
+    },
+    {
+      "address": "0x63d2dfea64b3433f4071a98665bcd7ca14d93496",
+      "swaps": 37747,
+      "label": "other"
+    },
+    {
+      "address": "0x5cdc0f0fa28e0bb05893a4558c988e2bdce438e1",
+      "swaps": 36689,
+      "label": "other"
+    },
+    {
+      "address": "0x066047b8798b2769aef52ac1acb5fb1c9f4a1d81",
+      "swaps": 34071,
+      "label": "other"
+    },
+    {
+      "address": "0x939e398d2c31b0757d009222de99c6e461d3de15",
+      "swaps": 33136,
+      "label": "other"
+    },
+    {
+      "address": "0xd6145b2d3f379919e8cdeda7b97e37c4b2ca9c40",
+      "swaps": 31891,
+      "label": "other"
+    },
+    {
+      "address": "0x9982538f41f2ae29ddb9d3d9307010052984fdbb",
+      "swaps": 27638,
+      "label": "other"
+    },
+    {
+      "address": "0x8c84f82e10bb371fa840d47024211576c513179d",
+      "swaps": 22600,
+      "label": "other"
+    },
+    {
+      "address": "0x01272bbf993c403d65d8ad5505662a5df083fe34",
+      "swaps": 21924,
+      "label": "other"
+    },
+    {
+      "address": "0x79f630cc1f3b0c686913920b39c559a5d89229ba",
+      "swaps": 20972,
+      "label": "other"
+    },
+    {
+      "address": "0x9a92db35dea2f20e14dcef52f3aeeeb8dc47e163",
+      "swaps": 18242,
+      "label": "other"
+    },
+    {
+      "address": "0xffa37784d619f228d8b379d287a4d7282e500762",
+      "swaps": 16259,
+      "label": "other"
+    },
+    {
+      "address": "0x9689992f5b5c09447f15906d8d11214944488341",
+      "swaps": 14862,
+      "label": "other"
+    }
+  ]
+}

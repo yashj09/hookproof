@@ -17,7 +17,7 @@ From a 30-day scan of every v4 `Swap` on Base (`agent/data/spike-report.md`, rep
 
 - **41,318 hooked pools** received swaps; **29,406** of them got swaps routed by UniversalRouter or 0x Settler. UniversalRouter sent **50.7%** of the 4.79M swaps into hooked pools.
 - **9 of the 40 most-routed hooked pools accept swaps only from UniversalRouter.** A fresh address, three 0x Settlers and Uniswap's own V4Quoter all revert in `beforeSwap`, so these pools cannot be quoted by the official quoter. Through UniversalRouter they return exactly the hookless output: they decide who may swap, and take nothing from swaps they allow.
-- **4 of those 40 pools return 1.00% to 4.62% less than an exact hookless re-run, to every sender alike.** For example, hook `0xe778b16562835045bf1752b4359c9bb405cfe8cc` on SPCXc/MARSBASE returns 3.00% less in both directions. A gap is a measurement, not an accusation: it can be a fee the hook charges or sets, or liquidity the hook supplies at a different price.
+- **3 of those 40 pools return more than 1% less than an exact hookless re-run, to every sender alike, and 8 of the top 200 do,** up to 4.62% on USDC/NARA (hook `0x07d8f2dfd121b10de3176deab6a8c0eaa2646acc`). Hook `0xe778b16562835045bf1752b4359c9bb405cfe8cc` on SPCXc/MARSBASE returns 3.00% less in both directions. A gap is a measurement, not an accusation: it can be a fee the hook charges or sets, or liquidity the hook supplies at a different price.
 
 ## How it works
 

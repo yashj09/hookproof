@@ -5,6 +5,7 @@
     "dev": "next dev",
     "build": "next build --webpack",
     "start": "next start",
+    "sync-feed": "node -e \"for (const f of ['web-feed.json', 'scan-summary.json']) require('node:fs').copyFileSync('../agent/data/' + f, 'data/' + f)\"",
     "test:swap-fork": "node --test test/checked-swap-fork.mjs"
   },
   "dependencies": {

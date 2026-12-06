@@ -3,15 +3,15 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ArrowUpRight } from "lucide-react";
 import { formatUnits, getAddress, isAddress, zeroAddress, type Address } from "viem";
-import { buttonVariants } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { numberFormat, shortAddress } from "@/lib/format";
-import { poolsForHook } from "@/lib/hooked-pools";
 import { readVerdicts, type Probe } from "@/lib/verdicts";
+import { poolsForHook } from "@/lib/web-feed";
 import { EnsRecords } from "./ens-records";
+import { PrescreenPools } from "./prescreen-pools";
 
 export const metadata = { title: "Hook details" };
 export const dynamic = "force-dynamic";
@@ -120,6 +120,7 @@ export default async function HookPage({ params }: { params: Promise<{ address: 
         <ArrowUpRight className="size-3.5" aria-hidden="true" />
       </a>
       <div className="mt-8 space-y-8">
+        <PrescreenPools pools={pools} />
         <Suspense fallback={<Skeleton className="h-36" role="status" aria-label="Loading Base probe verdicts" />}>
           <Verdicts hook={hook} />
         </Suspense>
@@ -127,32 +128,6 @@ export default async function HookPage({ params }: { params: Promise<{ address: 
           <EnsRecords hook={hook} />
         </Suspense>
       </div>
-      <Card className="mt-8">
-        <CardHeader><CardTitle><h2>Pools</h2></CardTitle></CardHeader>
-        <CardContent>
-          {pools.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No scan records for this hook yet.</p>
-          ) : (
-            <ul className="divide-y">
-              {pools.map(({ poolId, key }) => (
-                <li key={poolId} className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
-                  <div className="min-w-0 space-y-1">
-                    <div className="font-mono text-xs break-all">{poolId}</div>
-                    <div className="text-sm text-muted-foreground">
-                      <span title={key.currency0}>{key.currency0 === zeroAddress ? "ETH" : shortAddress(key.currency0)}</span>
-                      {" / "}
-                      <span title={key.currency1}>{key.currency1 === zeroAddress ? "ETH" : shortAddress(key.currency1)}</span>
-                    </div>
-                  </div>
-                  <Link href={{ pathname: "/swap", query: key }} className={buttonVariants({ variant: "outline", size: "sm" })}>
-                    Swap with a take limit
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
-        </CardContent>
-      </Card>
     </div>
   );
 }
