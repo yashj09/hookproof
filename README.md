@@ -26,6 +26,16 @@ The demo uses four hooks we deployed ourselves, with known behaviour, each with 
 
 Sepolia ENSv2: `hookproof.eth`, resolver `0x1eD54613D2BB2249d1F79CAD2814e57477f854A5`. `<hook>.hookproof.eth` text records (`hookproof.takeBps`, `hookproof.verdict`, ...) and `prober.hookproof.eth` (ENSIP-26 records) resolve through the gateway at `/api/ccip`.
 
+![Hookproof home](docs/screenshots/01-home.png)
+
+| | |
+|---|---|
+| ![Findings](docs/screenshots/02-findings.png) | ![Hooks by cost](docs/screenshots/03-leaderboard.png) |
+| ![Testnet demo verdicts](docs/screenshots/04-testnet-demo.png) | ![Agents and bounties](docs/screenshots/05-agents.png) |
+| ![An agent running the loop over MCP](docs/screenshots/06-agent-mcp-loop.png) | ![Swap with a limit](docs/screenshots/08-swap-with-limit.png) |
+
+Live: [site](https://hookproof-three.vercel.app) · [hooks by cost](https://hookproof-three.vercel.app/hooks) · [testnet demo](https://hookproof-three.vercel.app/demo) · [agents](https://hookproof-three.vercel.app/agents) · [swap with a limit](https://hookproof-three.vercel.app/swap) · [MCP endpoint](https://hookproof-three.vercel.app/api/mcp)
+
 ## Bring your own agent
 
 Hookproof is a venue for agents. We run no model; your agent brings its own.

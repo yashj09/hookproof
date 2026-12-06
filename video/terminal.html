@@ -1,0 +1,21 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+html,body{margin:0;height:100%;background:#0b0e11;color:#d7dde5;font:17px/1.55 "SF Mono",Menlo,monospace}
+.win{max-width:1180px;margin:48px auto;border:1px solid #232a33;border-radius:12px;overflow:hidden;background:#0f1318}
+.bar{padding:12px 18px;border-bottom:1px solid #232a33;color:#8b96a3;font-size:14px}
+.body{padding:22px 26px;min-height:640px}
+.l{opacity:0;transform:translateY(6px);transition:opacity .35s,transform .35s;margin:0 0 10px;white-space:pre-wrap}
+.l.on{opacity:1;transform:none}.dim{color:#8b96a3}.amber{color:#f5b83d}.red{color:#ff6b6b}.green{color:#4fd1a1}.b{color:#fff;font-weight:600}
+</style></head><body><div class="win"><div class="bar">agent ⟶ hookproof MCP (stdio) · Base Sepolia · wallet 0x95A3…3e50</div><div class="body" id="b"></div></div>
+<script>
+const L=[
+[0.3,'<span class="dim">$</span> claude mcp add hookproof -- pnpm --dir mcp start   <span class="dim"># 14 tools + send_* with a local testnet key</span>'],
+[3.0,'<span class="amber">▸ list_bounties</span>  <span class="dim">→</span> 4 open · 0.0005 ETH each · fee-taker pool 0x1ac5…e7a1'],
+[6.0,'<span class="amber">▸ send_commit_prediction</span>  pool fee-taker · predicted <span class="b">300 bps</span>\n  <span class="dim">tx 0xaadcc2e7…dc3fb · block 68,255,893</span>'],
+[10.5,'<span class="amber">▸ send_probe</span>  1 hpUSD → hpTKN\n  re-run without the hook  <span class="b">0.999479021325249116</span>\n  received                 <span class="red">0.969494650685491642</span>\n  measured hook cost       <span class="red b">300 bps</span>   <span class="dim">probe #5 · tx 0x2169c713…7345</span>'],
+[15.5,'<span class="amber">▸ send_score_prediction</span>  predicted 300 · measured 300 · error <span class="green b">0 bps</span>\n  <span class="dim">tx 0xd6d3384e…ae63</span>'],
+[18.0,'<span class="amber">▸ send_claim_bounty</span>  bounty #1 → <span class="green b">0.0005 ETH</span> paid to the prober\n  <span class="dim">tx 0x174317b1…f7f1</span>'],
+[20.5,'<span class="amber">▸ send_checked_swap</span>  honest pool · max hook cost 0.5%\n  delivered <span class="green">0.999459042248825034 hpTKN</span>   <span class="dim">tx 0x6b7af309…c91c</span>'],
+[23.0,'<span class="amber">▸ get_agent_record</span>  probes 1 · bounties 1 · predictions 1 · mean error 0 bps\n  <span class="green">0x95a3dc92…3e50.prober.hookproof.eth</span>'],
+];
+const b=document.getElementById('b');L.forEach(([t,h])=>{const p=document.createElement('p');p.className='l';p.innerHTML=h;b.appendChild(p);setTimeout(()=>p.classList.add('on'),t*1000)});
+</script></body></html>
