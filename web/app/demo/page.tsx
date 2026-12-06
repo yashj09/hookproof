@@ -1,11 +1,13 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import { testnetLabel, VerdictReceipt, VerdictStatus, verdictSentence } from "@/components/demo-verdict";
+import { ArrowRight } from "lucide-react";
+import { testnetLabel, VerdictChip, VerdictReceipt, VerdictStatus } from "@/components/demo-verdict";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { numberFormat } from "@/lib/format";
+import { Tile } from "@/components/visuals";
+import { numberFormat, shortAddress } from "@/lib/format";
 import { readDemoVerdicts, testnet } from "@/lib/testnet";
 
 export const metadata = { title: "Testnet demo" };
@@ -30,42 +32,46 @@ async function Verdicts() {
 
   return (
     <>
-      <ol className="stagger flex flex-col">
+      <ol className="grid gap-4 lg:grid-cols-2">
         {result.pools.map(({ pool, verdict }, index) => (
-          <li key={pool.id} style={{ "--i": index * 3 } as React.CSSProperties}
-            className="grid gap-6 border-t py-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)] lg:gap-12 lg:py-10">
-            <div className="flex flex-col items-start gap-4">
-              <h2 className="text-2xl sm:text-3xl">{pool.name}</h2>
-              <p className="text-muted-foreground">Built to behave like this: {pool.behaviour.charAt(0).toLowerCase() + pool.behaviour.slice(1)}</p>
-              {verdict ? (
-                <>
-                  <p className="text-lg text-pretty text-ink-soft">What the probe found: {verdictSentence(verdict).replace(/^This hook /, "it ")}</p>
-                  <VerdictStatus verdict={verdict} />
-                </>
-              ) : <p className="text-ink-soft">No verdict recorded yet.</p>}
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-3 pt-1">
-                <Button asChild><Link href={`/swap?pool=${pool.id}`}>Swap with a limit</Link></Button>
+          <li key={pool.id} className="contents">
+            <Tile glow index={index} className="flex flex-col">
+              <header className="flex flex-col items-start justify-between gap-x-4 gap-y-3 border-b p-4 sm:flex-row sm:p-5">
+                <div className="flex min-w-0 flex-col gap-1">
+                  <h2 className="text-2xl font-semibold tracking-[-0.03em] sm:text-3xl">{pool.name}</h2>
+                  <p className="text-sm text-muted-foreground">{pool.behaviour}</p>
+                </div>
+                <div className="flex shrink-0 flex-row flex-wrap items-center gap-2 sm:flex-col sm:items-end">
+                  {verdict ? <VerdictChip verdict={verdict} /> : <Badge variant="secondary" size="lg">No verdict yet</Badge>}
+                  {verdict && <VerdictStatus verdict={verdict} />}
+                </div>
+              </header>
+              {verdict && <VerdictReceipt verdict={verdict} tokens={result.tokens} animate />}
+              <footer className="mt-auto flex flex-wrap items-center gap-x-4 gap-y-3 border-t p-4 sm:px-5">
+                <Button asChild><Link href={`/swap?pool=${pool.id}`}>Swap with a limit <ArrowRight data-icon="inline-end" aria-hidden="true" /></Link></Button>
                 <Link href={`/hook/${pool.key.hooks}`} className="link text-sm">Verdict page</Link>
-                <a href={`${testnet.explorer}/address/${pool.key.hooks}`} className="link text-sm">Hook on BaseScan</a>
-              </div>
-            </div>
-            {verdict && <VerdictReceipt verdict={verdict} tokens={result.tokens} animate />}
+                <a href={`${testnet.explorer}/address/${pool.key.hooks}`} className="link text-sm">BaseScan</a>
+              </footer>
+            </Tile>
           </li>
         ))}
       </ol>
-      <section aria-labelledby="contracts" className="flex flex-col gap-3 border-t pt-8">
-        <h2 id="contracts" className="text-xl">Contracts on {testnet.name}</h2>
-        <dl className="grid gap-x-8 gap-y-3 sm:grid-cols-[auto_minmax(0,1fr)]">
+      <section aria-labelledby="contracts" data-reveal="" className="flex flex-col gap-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
+          <h2 id="contracts" className="text-xl font-semibold">Contracts on {testnet.name}</h2>
+          <p className="text-xs text-muted-foreground">
+            Read live at block <span className="measured">{numberFormat.format(result.blockNumber)}</span>
+          </p>
+        </div>
+        <dl className="grid gap-3 md:grid-cols-3">
           {contracts.map(([name, address, role]) => (
-            <div key={name} className="contents">
-              <dt className="text-muted-foreground">{name}, {role}</dt>
-              <dd><a href={`${testnet.explorer}/address/${address}`} className="link measured text-sm wrap-anywhere">{address}</a></dd>
+            <div key={name} className="flex flex-col gap-1 rounded-xl border bg-sunken p-4">
+              <dt className="font-medium">{name}</dt>
+              <dd className="text-sm text-muted-foreground">{role}</dd>
+              <dd><a href={`${testnet.explorer}/address/${address}`} className="link measured text-xs wrap-anywhere" title={address}>{shortAddress(address)}</a></dd>
             </div>
           ))}
         </dl>
-        <p className="text-sm text-muted-foreground">
-          Read live at {testnet.name} block <span className="measured">{numberFormat.format(result.blockNumber)}</span>.
-        </p>
       </section>
     </>
   );
@@ -73,15 +79,13 @@ async function Verdicts() {
 
 export default function DemoPage() {
   return (
-    <div className="page flex flex-col gap-8 py-10 sm:py-14">
-      <header className="flex flex-col items-start gap-4">
-        <Badge variant="outline">{testnetLabel}</Badge>
-        <h1 className="text-4xl sm:text-5xl">Four hooks, four verdicts</h1>
-        <p className="max-w-2xl text-lg text-pretty text-ink-soft">
-          We deployed four hooks with known behaviour and probed each one. Every figure below is read from the chain as this page loads.
-        </p>
+    <div className="page flex flex-col gap-10 py-10 sm:py-16">
+      <header data-reveal="" className="flex flex-col items-start gap-4">
+        <Badge variant="outline" size="lg">{testnetLabel}</Badge>
+        <h1 className="display text-5xl sm:text-7xl">Four hooks,<br />four verdicts</h1>
+        <p className="text-lg text-ink-soft">Read from the chain as this page loads.</p>
       </header>
-      <Suspense fallback={<Skeleton className="h-96 w-full" role="status" aria-label="Reading verdicts from Base Sepolia" />}>
+      <Suspense fallback={<Skeleton className="h-96 w-full rounded-2xl" role="status" aria-label="Reading verdicts from Base Sepolia" />}>
         <Verdicts />
       </Suspense>
     </div>

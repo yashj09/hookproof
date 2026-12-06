@@ -153,7 +153,101 @@
         @apply mx-auto w-full max-w-[70rem] px-4 sm:px-8;
     }
     .panel {
-        @apply rounded-xl border bg-card;
+        @apply rounded-2xl border bg-card;
+    }
+    /* A block with its own surface. Hosts the pointer spotlight and, optionally, the glowing border. */
+    .tile {
+        @apply relative rounded-2xl border bg-card;
+    }
+    .eyebrow {
+        @apply text-xs font-medium tracking-[0.14em] text-muted-foreground uppercase;
+        font-family: var(--font-mono);
+    }
+    .display {
+        font-weight: 600;
+        letter-spacing: -0.045em;
+        line-height: 0.95;
+    }
+
+    /* Pointer spotlight: the layout script writes --sx / --sy on the hovered [data-spotlight] block. */
+    [data-spotlight] {
+        position: relative;
+    }
+    [data-spotlight]::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        border-radius: inherit;
+        pointer-events: none;
+        opacity: 0;
+        transition: opacity 300ms var(--ease-out-quart);
+        background: radial-gradient(260px circle at var(--sx, 50%) var(--sy, 50%), color-mix(in oklab, var(--primary) 13%, transparent), transparent 70%);
+    }
+    [data-spotlight]:hover::before {
+        opacity: 1;
+    }
+
+    /* Scroll reveal. Without scripting nothing is hidden; with it, blocks rise in once as they enter the viewport. */
+    html.js [data-reveal] {
+        opacity: 0;
+        transform: translateY(18px);
+        transition: opacity 640ms var(--ease-out-quart), transform 640ms var(--ease-out-quart);
+        transition-delay: calc(min(var(--i, 0), 10) * 70ms);
+    }
+    html.js [data-reveal][data-shown] {
+        opacity: 1;
+        transform: none;
+    }
+    /* Bars grow, dots pop and rings draw once their block is revealed. */
+    .grow-x {
+        transform-origin: left center;
+        transform: scaleX(var(--to, 1));
+        transition: transform 1000ms var(--ease-out-quart) calc(260ms + var(--d, 0) * 80ms);
+    }
+    .grow-y {
+        transform-origin: center bottom;
+        transform: scaleY(var(--to, 1));
+        transition: transform 900ms var(--ease-out-quart) calc(260ms + var(--d, 0) * 80ms);
+    }
+    .pop {
+        transition: opacity 360ms var(--ease-out-quart), transform 360ms var(--ease-out-quart);
+        transition-delay: calc(240ms + var(--d, 0) * 22ms);
+    }
+    .ring-arc {
+        stroke-dashoffset: var(--off);
+        transition: stroke-dashoffset 1300ms var(--ease-out-quart) 300ms;
+    }
+    html.js [data-reveal]:not([data-shown]) .grow-x {
+        transform: scaleX(0);
+    }
+    html.js [data-reveal]:not([data-shown]) .grow-y {
+        transform: scaleY(0);
+    }
+    html.js [data-reveal]:not([data-shown]) .pop {
+        opacity: 0;
+        transform: scale(0.3);
+    }
+    html.js [data-reveal]:not([data-shown]) .ring-arc {
+        stroke-dashoffset: var(--len);
+    }
+    .hatch-loss {
+        background: repeating-linear-gradient(-45deg, var(--loss) 0 4px, color-mix(in oklab, var(--loss) 55%, transparent) 4px 8px);
+    }
+
+    /* A dot travelling the line between the three steps. */
+    .flow-line {
+        position: relative;
+        height: 1px;
+        background: linear-gradient(to right, transparent, var(--rule-strong) 12%, var(--rule-strong) 88%, transparent);
+        overflow: hidden;
+    }
+    .flow-line::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        width: 30%;
+        background: linear-gradient(to right, transparent, var(--primary), transparent);
+        animation: flow 2.6s linear infinite;
     }
 
     /* Rows arrive in reading order. Pure CSS, so the table is complete without scripting. */
@@ -196,13 +290,20 @@
 @keyframes bar-grow {
     from { transform: scaleX(0); }
 }
+@keyframes flow {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(340%); }
+}
 @keyframes beam {
     to { --beam-angle: 360deg; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .stagger > *, .bar-grow, .bar-shrink {
+    .stagger > *, .bar-grow, .bar-shrink, .flow-line::after {
         animation: none;
+    }
+    html.js [data-reveal], .grow-x, .grow-y, .pop, .ring-arc, [data-spotlight]::before {
+        transition: none;
     }
     .beam::after {
         display: none;

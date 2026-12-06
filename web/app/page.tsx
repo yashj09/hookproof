@@ -1,9 +1,17 @@
 import Link from "next/link";
+import { ArrowRight, History, Scale, Unplug } from "lucide-react";
+import { GlowingEffect } from "@/components/fx/glowing-effect";
+import { HeroBackground } from "@/components/fx/hero-background";
+import { NumberTicker } from "@/components/number-ticker";
 import { Comparison } from "@/components/receipt";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { DotGrid, Meter, Ring, Tile } from "@/components/visuals";
 import { costPercent, numberFormat } from "@/lib/format";
+import { demoPools } from "@/lib/testnet";
+import { cn } from "@/lib/utils";
 import {
-  directionLabel, directionTokens, hookedPools, poolCostBps, poolTokens, senderResults, takeOverOnePercent, webFeed,
+  directionLabel, directionTokens, hookedPools, poolCostBps, poolTokens, poolsByCost, senderResults, takeOverOnePercent, webFeed,
 } from "@/lib/web-feed";
 import { WalletForm } from "./wallet-form";
 
@@ -16,6 +24,12 @@ const costly = busiest.filter((pool) => takeOverOnePercent(pool) > 0);
 const worst = costly.toSorted((a, b) => (poolCostBps(b) ?? 0) - (poolCostBps(a) ?? 0))[0];
 const routerOnly = busiest.filter((pool) => pool.prescreen?.outcome === "router only");
 const exact = busiest.filter((pool) => pool.prescreen?.outcome === "same for all" && poolCostBps(pool) === 0);
+const topCosts = poolsByCost.flatMap((pool) => {
+  const cost = poolCostBps(pool);
+  return cost === null ? [] : [{ pool, cost }];
+}).slice(0, 6);
+const routerShare = busiest.reduce((sum, pool) => sum + pool.routerSwaps30d, 0) /
+  Math.max(1, busiest.reduce((sum, pool) => sum + pool.routerSwaps30d + pool.settlerSwaps30d, 0));
 
 function WorstCase() {
   const direction = worst?.prescreen?.directions.toSorted((a, b) => (b.gapBps ?? 0) - (a.gapBps ?? 0))[0];
@@ -26,80 +40,168 @@ function WorstCase() {
   const proof = `/hook/${worst.key.hooks}#pool-${worst.poolId}`;
 
   return (
-    <section aria-labelledby="worst-case" className="panel beam overflow-hidden lg:[grid-area:receipt]">
-      <header className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b px-4 py-3 sm:px-5">
-        <h2 id="worst-case" className="text-base tracking-normal">The largest hook cost we measured</h2>
-        <p className="text-sm text-muted-foreground">{directionLabel(worst, direction.zeroForOne)}, Base mainnet</p>
+    <section aria-labelledby="worst-case" data-reveal="" style={{ "--i": 2 } as React.CSSProperties}
+      className="tile beam self-start shadow-2xl shadow-black/10 lg:[grid-area:receipt]">
+      <GlowingEffect proximity={140} borderWidth={2} />
+      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b px-5 py-3.5 sm:px-7">
+        <h2 id="worst-case" className="text-sm font-medium tracking-normal text-muted-foreground">Largest cost measured</h2>
+        <Badge variant="outline" size="lg" className="measured">{directionLabel(worst, direction.zeroForOne)}</Badge>
       </header>
       <Comparison
         size="hero" animate input={input} output={output}
         amountIn={BigInt(direction.amountIn)} expected={BigInt(direction.coreOut)} received={BigInt(completed[0].output)}
-        receivedNote={`the same through all ${total} senders we tried`} costBps={direction.gapBps}
+        receivedNote={`same on all ${total} senders`} costBps={direction.gapBps}
       />
-      <p className="border-t bg-sunken px-4 py-3 text-sm text-muted-foreground sm:px-5">
-        Measured at Base block <span className="measured">{numberFormat.format(worst.prescreen.block)}</span>.{" "}
-        <Link href={proof} className="link text-foreground">See every sender</Link> or{" "}
-        <a href={reproduce} className="link text-foreground">reproduce it yourself</a>.
+      <p className="flex flex-wrap gap-x-4 gap-y-1 rounded-b-2xl border-t bg-sunken px-5 py-3 text-xs text-muted-foreground sm:px-7">
+        <span>Base block <span className="measured">{numberFormat.format(worst.prescreen.block)}</span></span>
+        <Link href={proof} className="link text-foreground">Every sender</Link>
+        <a href={reproduce} className="link text-foreground">Reproduce it</a>
       </p>
     </section>
   );
 }
 
-function Finding({ count, children }: { count: number; children: React.ReactNode }) {
+function CountTile({ count, label, tone, index, className }: {
+  count: number; label: string; tone: "ink" | "loss" | "match"; index: number; className?: string;
+}) {
   return (
-    <li className="grid gap-x-8 gap-y-1 py-5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:items-baseline">
-      <p className="reading text-3xl">{count} of {busiest.length}</p>
-      <p className="max-w-2xl text-pretty text-ink-soft">{children}</p>
-    </li>
+    <Tile glow index={index} className={cn("flex flex-col justify-between gap-8 p-6", className)}>
+      <div className="flex flex-col gap-2">
+        <p className={cn("reading text-6xl font-medium sm:text-7xl", tone === "loss" && "text-loss", tone === "match" && "text-match")}>
+          <NumberTicker value={count} decimals={0} />
+          <span className="text-2xl text-muted-foreground sm:text-3xl">/{busiest.length}</span>
+        </p>
+        <p className="text-lg font-medium">{label}</p>
+      </div>
+      <DotGrid lit={count} total={busiest.length} tone={tone} className="max-w-64" />
+    </Tile>
   );
 }
 
+const steps = [
+  { icon: History, title: "Replay the swap", note: "Same block, same pool." },
+  { icon: Unplug, title: "Leave the hook out", note: "Run it again without it." },
+  { icon: Scale, title: "Compare the outputs", note: "The gap is the hook cost." },
+];
+
 export default function Home() {
   return (
-    <div className="page flex flex-col gap-14 py-10 sm:gap-20 sm:py-16">
-      <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.08fr)] lg:grid-rows-[auto_1fr] lg:gap-x-14 lg:[grid-template-areas:'intro_receipt'_'lookup_receipt']">
-        <section aria-labelledby="pitch" className="flex flex-col gap-4 lg:pt-6 lg:[grid-area:intro]">
-          <h1 id="pitch" className="text-5xl sm:text-6xl lg:text-7xl">Were you hooked?</h1>
-          <p className="max-w-md text-pretty text-lg text-ink-soft">
-            Hookproof measures what a Uniswap v4 hook took from a swap, against a re-run without the hook.
-          </p>
+    <div className="flex flex-col">
+      <HeroBackground className="border-b" opacity={0.42}>
+        <div className="page grid gap-10 py-12 sm:py-20 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.92fr)] lg:grid-rows-[auto_1fr] lg:gap-x-16 lg:gap-y-10 lg:py-24 lg:[grid-template-areas:'intro_receipt'_'lookup_receipt']">
+          <section aria-labelledby="pitch" data-reveal="" className="flex flex-col items-start gap-6 lg:[grid-area:intro]">
+            <Badge variant="outline" size="lg" className="bg-card">
+              <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" />
+              Uniswap v4 hooks on Base
+            </Badge>
+            <h1 id="pitch" className="display text-[clamp(3.5rem,8.2vw,6.5rem)]">
+              Were you <span className="text-loss">hooked?</span>
+            </h1>
+            <p className="max-w-md text-xl text-pretty text-ink-soft">See what a hook took from your swap.</p>
+          </section>
+          <WorstCase />
+          <div data-reveal="" style={{ "--i": 1 } as React.CSSProperties} className="tile self-start p-5 sm:p-6 lg:[grid-area:lookup]">
+            <WalletForm example={exampleWallet} />
+          </div>
+        </div>
+      </HeroBackground>
+
+      <div className="page flex flex-col gap-20 py-16 sm:gap-28 sm:py-24">
+        <section aria-labelledby="findings" className="flex flex-col gap-8">
+          <header data-reveal="" className="flex flex-wrap items-end justify-between gap-x-8 gap-y-4">
+            <div className="flex flex-col gap-3">
+              <p className="eyebrow">What we found</p>
+              <h2 id="findings" className="display text-4xl sm:text-6xl">The {busiest.length} busiest hooked pools</h2>
+            </div>
+            <Button asChild variant="outline" size="lg">
+              <Link href="/hooks">All measured hooks <ArrowRight data-icon="inline-end" aria-hidden="true" /></Link>
+            </Button>
+          </header>
+
+          <div className="grid gap-4 md:grid-cols-6">
+            <CountTile index={0} count={costly.length} tone="loss" label="cost more than 1%" className="bg-loss-soft md:col-span-2" />
+            <CountTile index={1} count={routerOnly.length} tone="ink" label="accept UniversalRouter only" className="md:col-span-2" />
+            <CountTile index={2} count={exact.length} tone="match" label="cost exactly nothing" className="md:col-span-2" />
+
+            <Tile glow index={1} className="flex flex-col gap-5 p-6 md:col-span-4">
+              <div className="flex items-baseline justify-between gap-4">
+                <h3 className="text-lg font-medium tracking-normal">Highest hook costs</h3>
+                <p className="text-xs text-muted-foreground">all measured pools</p>
+              </div>
+              <ol className="flex flex-col gap-3">
+                {topCosts.map(({ pool, cost }, index) => (
+                  <li key={pool.poolId} className="grid grid-cols-[minmax(0,7.5rem)_minmax(0,1fr)_4.5rem] items-center gap-3 sm:grid-cols-[minmax(0,10rem)_minmax(0,1fr)_4.5rem]">
+                    <Link href={`/hook/${pool.key.hooks}#pool-${pool.poolId}`} className="link truncate text-sm font-medium">
+                      {poolTokens(pool).join(" / ")}
+                    </Link>
+                    <Meter share={cost / topCosts[0].cost} tone="loss" delay={index} className="h-3" />
+                    <span className="measured text-right text-sm text-loss">{costPercent(cost)}</span>
+                  </li>
+                ))}
+              </ol>
+            </Tile>
+
+            <Tile glow index={2} className="flex flex-col items-center justify-between gap-4 p-6 md:col-span-2">
+              <Ring share={routerShare} className="size-40">
+                <p className="reading text-3xl font-medium"><NumberTicker value={routerShare * 100} decimals={1} suffix="%" /></p>
+              </Ring>
+              <div className="flex flex-col gap-1 text-center">
+                <p className="text-lg font-medium">of swaps via UniversalRouter</p>
+                <p className="text-xs text-muted-foreground">{webFeed.window.days} days, the rest via 0x Settler</p>
+              </div>
+            </Tile>
+          </div>
         </section>
-        <WorstCase />
-        <div className="lg:[grid-area:lookup]"><WalletForm example={exampleWallet} /></div>
+
+        <section aria-labelledby="how" className="flex flex-col gap-10">
+          <header data-reveal="" className="flex flex-col gap-3">
+            <p className="eyebrow">How it works</p>
+            <h2 id="how" className="display text-4xl sm:text-6xl">One swap, run twice</h2>
+          </header>
+          <ol className="grid gap-4 md:grid-cols-[1fr_auto_1fr_auto_1fr] md:items-center md:gap-0">
+            {steps.map(({ icon: Icon, title, note }, index) => (
+              <li key={title} className="contents">
+                {index > 0 && <div aria-hidden="true" className="flow-line hidden w-16 md:block lg:w-24" />}
+                <Tile index={index} className="flex items-center gap-4 p-5 md:flex-col md:items-start md:gap-6 md:p-6">
+                  <span className="grid size-12 shrink-0 place-items-center rounded-xl bg-primary text-primary-foreground">
+                    <Icon aria-hidden="true" className="size-5" />
+                  </span>
+                  <div className="flex flex-col gap-1">
+                    <p className="measured text-xs text-muted-foreground">0{index + 1}</p>
+                    <h3 className="text-xl font-medium tracking-[-0.02em]">{title}</h3>
+                    <p className="text-sm text-muted-foreground">{note}</p>
+                  </div>
+                </Tile>
+              </li>
+            ))}
+          </ol>
+        </section>
+
+        <section aria-labelledby="demo-strip" data-reveal=""
+          className="relative flex flex-col gap-8 overflow-hidden rounded-3xl bg-primary p-6 text-primary-foreground sm:p-10 lg:flex-row lg:items-end lg:justify-between">
+          <div className="flex flex-col items-start gap-5">
+            <p className="measured text-xs font-medium tracking-[0.14em] uppercase opacity-70">Base Sepolia testnet</p>
+            <h2 id="demo-strip" className="display text-4xl sm:text-6xl">Four hooks.<br />Four verdicts.</h2>
+            <Button asChild variant="inverse" size="xl">
+              <Link href="/demo">Open the testnet demo <ArrowRight data-icon="inline-end" aria-hidden="true" /></Link>
+            </Button>
+          </div>
+          <ul className="grid grid-cols-2 gap-3 lg:w-[30rem]">
+            {demoPools.map(({ id, name, built, key }) => (
+              <li key={id}>
+                <Link href={`/hook/${key.hooks}`}
+                  className="flex h-full flex-col gap-2 rounded-xl bg-card p-4 text-card-foreground transition-transform duration-200 hover:-translate-y-0.5">
+                  <span className="text-sm text-muted-foreground">{name}</span>
+                  <span className={cn("reading text-2xl font-medium sm:text-3xl", built.tone === "loss" && "text-loss", built.tone === "match" && "text-match",
+                    built.tone === "outline" && "font-sans text-xl tracking-[-0.02em] sm:text-2xl")}>
+                    {built.figure}
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
       </div>
-
-      <section aria-labelledby="findings" className="flex flex-col gap-2">
-        <h2 id="findings" className="text-2xl sm:text-3xl">The 40 busiest hooked pools on Base</h2>
-        <ol className="stagger divide-y border-y">
-          <Finding count={routerOnly.length}>
-            accept swaps only through Uniswap’s UniversalRouter. Every other sender we tried was refused.
-          </Finding>
-          <Finding count={costly.length}>
-            returned over 1% less than the re-run without the hook.
-            {worst && <> The largest is {costPercent(poolCostBps(worst) ?? 0)}, on {poolTokens(worst).join(" / ")}.</>}
-          </Finding>
-          <Finding count={exact.length}>
-            returned exactly what the re-run without the hook returns, to every sender.
-          </Finding>
-        </ol>
-        <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-4 pt-3">
-          <p className="max-w-2xl text-sm text-muted-foreground">
-            How it works: we replay each swap at the same block, on the same pool, with the hook left out, and compare what comes back.
-            Busiest means most swaps from UniversalRouter and 0x Settler in the {webFeed.window.days} days scanned.
-          </p>
-          <Button asChild variant="outline"><Link href="/hooks">See all measured hooks</Link></Button>
-        </div>
-      </section>
-
-      <section aria-labelledby="demo-strip" className="flex flex-wrap items-center justify-between gap-x-10 gap-y-4 rounded-xl border bg-sunken px-4 py-5 sm:px-6">
-        <div className="flex max-w-2xl flex-col gap-1">
-          <h2 id="demo-strip" className="text-xl">Try it on a testnet</h2>
-          <p className="text-pretty text-muted-foreground">
-            Four demo hooks of our own on Base Sepolia, each with a verdict recorded on-chain, and a swap that reverts if the hook costs more than your limit.
-          </p>
-        </div>
-        <Button asChild><Link href="/demo">Open the testnet demo</Link></Button>
-      </section>
     </div>
   );
 }

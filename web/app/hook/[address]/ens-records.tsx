@@ -19,12 +19,12 @@ export async function EnsRecords({ hook }: { hook: Address }) {
   if (records.length === 0) return null;
 
   return (
-    <section aria-labelledby="ens-records" className="flex flex-col gap-3">
-      <h2 id="ens-records" className="text-2xl">The same verdict, as ENS records</h2>
-      <p className="max-w-2xl text-muted-foreground">
-        Text records of <span className="measured text-foreground wrap-anywhere">{name}</span> on Sepolia, answered by a signed CCIP-Read gateway.
+    <section aria-labelledby="ens-records" data-reveal="" className="flex max-w-3xl flex-col gap-3">
+      <h2 id="ens-records" className="text-2xl font-semibold">The same verdict, as ENS records</h2>
+      <p className="text-sm text-muted-foreground">
+        <span className="measured text-foreground wrap-anywhere">{name}</span> on Sepolia, via a signed CCIP-Read gateway.
       </p>
-      <dl className="divide-y border-y">
+      <dl className="divide-y rounded-2xl border bg-card px-4 sm:px-5">
         {records.map(({ key, value }) => (
           <div key={key} className="grid gap-1 py-3 sm:grid-cols-[13rem_minmax(0,1fr)]">
             <dt className="measured text-sm text-muted-foreground">{key}</dt>

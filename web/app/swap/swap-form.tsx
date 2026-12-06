@@ -6,7 +6,10 @@ import { useEffect, useRef, useState } from "react";
 import { BaseError, ContractFunctionRevertedError, erc20Abi, parseUnits, type Hash } from "viem";
 import { useConnection, useConnect, useConnectors, useDisconnect, usePublicClient, useSwitchChain } from "wagmi";
 import { getWalletClient } from "wagmi/actions";
+import { ArrowRight } from "lucide-react";
+import { GlowingEffect } from "@/components/fx/glowing-effect";
 import { Amount, Cost, ReceiptRow } from "@/components/receipt";
+import { Badge } from "@/components/ui/badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldTitle } from "@/components/ui/field";
@@ -198,32 +201,39 @@ export function SwapForm({ initialPool }: { initialPool: DemoPoolId }) {
   const loading = query !== previewParams || isPending;
 
   return (
-    <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:gap-14">
-      <FieldGroup>
+    <div data-reveal="" className="tile beam mx-auto w-full max-w-xl shadow-2xl shadow-black/10">
+      <GlowingEffect proximity={160} />
+      <FieldGroup className="gap-6 p-4 sm:p-6">
         <Field data-disabled={disabled}>
           <FieldTitle id="pool-label">Demo pool</FieldTitle>
           <ToggleGroup type="single" value={pool.id} disabled={disabled} aria-labelledby="pool-label" variant="outline"
-            className="flex-wrap" onValueChange={(value) => { if (value) setPoolId(value); }}>
-            {demoPools.map(({ id, name }) => <ToggleGroupItem type="button" key={id} value={id}>{name}</ToggleGroupItem>)}
+            className="grid w-full grid-cols-2 items-stretch" onValueChange={(value) => { if (value) setPoolId(value); }}>
+            {demoPools.map(({ id, name, built }) => (
+              <ToggleGroupItem type="button" key={id} value={id}
+                className="h-auto flex-col items-start justify-between gap-2 rounded-xl p-3 text-left whitespace-normal data-[state=on]:border-primary data-[state=on]:ring-2 data-[state=on]:ring-primary/30">
+                <span className="text-[0.9375rem]">{name}</span>
+                <Badge variant={built.tone}>{built.label}</Badge>
+              </ToggleGroupItem>
+            ))}
           </ToggleGroup>
           <FieldDescription>
-            {pool.behaviour} <Link href={`/hook/${key.hooks}`} className="link text-foreground">Read its verdict</Link>
+            <Link href={`/hook/${key.hooks}`} className="link text-foreground">Read its verdict</Link>
           </FieldDescription>
         </Field>
 
         <Field data-disabled={disabled}>
           <FieldTitle id="direction-label">Direction</FieldTitle>
           <ToggleGroup type="single" value={String(zeroForOne)} disabled={disabled} aria-labelledby="direction-label"
-            variant="outline" className="flex-wrap" onValueChange={(value) => { if (value) setZeroForOne(value === "true"); }}>
-            <ToggleGroupItem type="button" value="true">{symbols[0]} to {symbols[1]}</ToggleGroupItem>
-            <ToggleGroupItem type="button" value="false">{symbols[1]} to {symbols[0]}</ToggleGroupItem>
+            variant="outline" className="grid w-full grid-cols-2" onValueChange={(value) => { if (value) setZeroForOne(value === "true"); }}>
+            <ToggleGroupItem type="button" value="true" className="measured">{symbols[0]} <ArrowRight aria-hidden="true" /> {symbols[1]}</ToggleGroupItem>
+            <ToggleGroupItem type="button" value="false" className="measured">{symbols[1]} <ArrowRight aria-hidden="true" /> {symbols[0]}</ToggleGroupItem>
           </ToggleGroup>
         </Field>
 
-        <div className="grid gap-5 sm:grid-cols-2">
+        <div className="grid gap-5 sm:grid-cols-[1.4fr_1fr]">
           <Field data-disabled={disabled} data-invalid={amountInvalid || short}>
             <FieldLabel htmlFor="amount-in">Amount of {input.symbol}</FieldLabel>
-            <Input id="amount-in" value={amount} placeholder="0.0" inputMode="decimal" maxLength={300} className="measured"
+            <Input id="amount-in" value={amount} placeholder="0.0" inputMode="decimal" maxLength={300} className="measured h-14 text-2xl md:text-2xl"
               disabled={disabled} aria-invalid={amountInvalid || short} aria-describedby="amount-help"
               onChange={(event) => setAmount(event.target.value)} />
             {amountInvalid ? <FieldError id="amount-help">Enter a positive amount.</FieldError> : (
@@ -235,56 +245,48 @@ export function SwapForm({ initialPool }: { initialPool: DemoPoolId }) {
           </Field>
           <Field data-disabled={disabled} data-invalid={minimumInvalid}>
             <FieldLabel htmlFor="min-out">Minimum {output.symbol}, optional</FieldLabel>
-            <Input id="min-out" value={minOut} placeholder="No minimum" inputMode="decimal" maxLength={300} className="measured"
+            <Input id="min-out" value={minOut} placeholder="No minimum" inputMode="decimal" maxLength={300} className="measured h-14"
               disabled={disabled} aria-invalid={minimumInvalid} aria-describedby={minimumInvalid ? "minimum-error" : undefined}
               onChange={(event) => setMinOut(event.target.value)} />
             {minimumInvalid && <FieldError id="minimum-error">Enter a valid amount.</FieldError>}
           </Field>
         </div>
 
-        <Field data-disabled={disabled} data-invalid={limitInvalid}>
+        <Field data-disabled={disabled} data-invalid={limitInvalid} className="rounded-xl border bg-sunken p-4">
           <div className="flex items-center justify-between gap-3">
-            <FieldLabel htmlFor="max-cost">Most the hook may cost you, in %</FieldLabel>
-            <Input id="max-cost" className="measured w-24 text-right" inputMode="decimal" value={limitText} disabled={disabled}
+            <FieldLabel htmlFor="max-cost">Max hook cost, %</FieldLabel>
+            <Input id="max-cost" className="measured h-10 w-24 bg-card text-right text-lg md:text-lg" inputMode="decimal" value={limitText} disabled={disabled}
               aria-invalid={limitInvalid} aria-describedby="limit-help" onChange={(event) => setLimitText(event.target.value)} />
           </div>
           <Slider aria-label="Most the hook may cost you, in percent" aria-describedby="limit-help" min={0} max={sliderMaxBps} step={5}
             value={[Math.min(limit ?? 0, sliderMaxBps)]} disabled={disabled} className="py-2"
             onValueChange={([value]) => setLimitText((value / 100).toFixed(2))} />
-          {limitInvalid ? <FieldError id="limit-help">Enter a percentage from 0 to 100, with at most two decimals.</FieldError> : (
-            <FieldDescription id="limit-help" title={`${numberFormat.format(limit)} bps`}>
-              Hook cost is measured against a re-run of your swap without the hook. Fee taker costs 3%, so a 1% limit reverts it.
-            </FieldDescription>
-          )}
+          {limitInvalid && <FieldError id="limit-help">Enter a percentage from 0 to 100, with at most two decimals.</FieldError>}
+          <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-1 border-t pt-3" data-threshold aria-live="polite">
+            <p id={limitInvalid ? undefined : "limit-help"} className="eyebrow" title={limit === null ? undefined : `${numberFormat.format(limit)} bps`}>Reverts below</p>
+            <p className="reading text-2xl font-medium sm:text-3xl">{required === null ? "n/a" : <Amount raw={required} token={output} />}</p>
+          </div>
         </Field>
-      </FieldGroup>
 
-      <div className="flex min-w-0 flex-col gap-5">
-      <section aria-labelledby="preview" className="panel min-w-0 overflow-hidden">
-        <header className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b px-4 py-3 sm:px-5">
-          <h2 id="preview" className="text-base tracking-normal">Preview</h2>
-          <p className="text-sm text-muted-foreground" role="status">
-            {loading ? <span className="inline-flex items-center gap-2"><Spinner aria-hidden="true" /> Reading {testnet.name}</span>
-              : preview ? <>{testnet.name} block <span className="measured">{numberFormat.format(BigInt(preview.blockNumber))}</span></>
-                : "Preview unavailable"}
-          </p>
-        </header>
-        <dl className="divide-y" aria-live="polite">
-          <ReceiptRow label="Re-run without the hook">
-            {coreOut === null ? "n/a" : <Amount raw={coreOut} token={output} />}
-          </ReceiptRow>
-          <ReceiptRow label="Quoted with the hook" note={quotedCostBps === null ? undefined : <>hook cost <Cost bps={quotedCostBps} /></>}>
-            {quoted === null ? "n/a" : <Amount raw={quoted} token={output} />}
-          </ReceiptRow>
-        </dl>
-        <div className="flex flex-col gap-1 border-t bg-sunken px-4 py-4 sm:px-5" data-threshold>
-          <p className="text-sm text-muted-foreground">The swap reverts if you receive less than</p>
-          <p className="reading text-2xl sm:text-3xl">{required === null ? "n/a" : <Amount raw={required} token={output} />}</p>
-          <p className="text-xs text-muted-foreground">
-            Worked out from this block. CheckedSwap recalculates it from the pool state when your swap executes.
-          </p>
-        </div>
-      </section>
+        <section aria-labelledby="preview" className="flex min-w-0 flex-col gap-2">
+          <header className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+            <h2 id="preview" className="text-sm font-medium tracking-normal">Preview</h2>
+            <p className="text-xs text-muted-foreground" role="status">
+              {loading ? <span className="inline-flex items-center gap-2"><Spinner aria-hidden="true" /> Reading {testnet.name}</span>
+                : preview ? <>{testnet.name} block <span className="measured">{numberFormat.format(BigInt(preview.blockNumber))}</span></>
+                  : "Preview unavailable"}
+            </p>
+          </header>
+          <dl className="divide-y overflow-hidden rounded-xl border" aria-live="polite">
+            <ReceiptRow label="Without the hook">
+              {coreOut === null ? "n/a" : <Amount raw={coreOut} token={output} />}
+            </ReceiptRow>
+            <ReceiptRow label="Quoted with the hook" note={quotedCostBps === null ? undefined : <>hook cost <Cost bps={quotedCostBps} /></>}>
+              {quoted === null ? "n/a" : <Amount raw={quoted} token={output} />}
+            </ReceiptRow>
+          </dl>
+          <p className="text-xs text-muted-foreground">CheckedSwap recalculates the limit from the pool state when your swap executes.</p>
+        </section>
 
         <div className="flex flex-col gap-3">
           {isError && <Alert variant="destructive"><AlertTitle>Couldn’t refresh the preview from {testnet.name}</AlertTitle></Alert>}
@@ -331,7 +333,7 @@ export function SwapForm({ initialPool }: { initialPool: DemoPoolId }) {
               Mint {numberFormat.format(Number(mintUnits))} test {input.symbol}
             </Button>
           )}
-          <Button size="lg" disabled={!canSwap} onClick={submit}>
+          <Button size="xl" disabled={!canSwap} onClick={submit}>
             {busy && <Spinner data-icon="inline-start" aria-hidden="true" />}
             <span aria-live="polite">{busy ?? "Approve and swap"}</span>
           </Button>
@@ -353,7 +355,7 @@ export function SwapForm({ initialPool }: { initialPool: DemoPoolId }) {
             </Alert>
           )}
         </div>
-      </div>
+      </FieldGroup>
     </div>
   );
 }

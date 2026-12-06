@@ -14,7 +14,7 @@ export function WalletForm({ example }: { example: string }) {
     <form action={action} aria-busy={pending}>
       <FieldGroup>
         <Field data-invalid={Boolean(error)} data-disabled={pending}>
-          <FieldLabel htmlFor="wallet">Check your own swaps</FieldLabel>
+          <FieldLabel htmlFor="wallet" className="text-base font-medium">Check your own swaps</FieldLabel>
           <div className="flex flex-col gap-2 sm:flex-row">
             <Input
               id="wallet"
@@ -29,9 +29,9 @@ export function WalletForm({ example }: { example: string }) {
               disabled={pending}
               aria-invalid={Boolean(error)}
               aria-describedby={error ? "wallet-form-error" : "wallet-form-help"}
-              className="measured sm:flex-1"
+              className="measured h-12 text-base sm:flex-1"
             />
-            <Button type="submit" size="lg" disabled={pending}>
+            <Button type="submit" size="xl" disabled={pending}>
               {pending && <Spinner data-icon="inline-start" aria-hidden="true" />}
               {pending ? "Looking up" : "Check wallet"}
             </Button>
@@ -40,7 +40,7 @@ export function WalletForm({ example }: { example: string }) {
             ? <FieldError id="wallet-form-error">{error}</FieldError>
             : (
               <FieldDescription id="wallet-form-help">
-                No wallet to hand? <Link href={example} prefetch={false} className="link text-foreground">Try an example wallet</Link>
+                No wallet? <Link href={example} prefetch={false} className="link text-foreground">Try an example</Link>
               </FieldDescription>
             )}
         </Field>

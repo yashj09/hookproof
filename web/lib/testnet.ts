@@ -27,13 +27,25 @@ export const testnet = {
 
 export type DemoPoolId = keyof typeof deployment.pools;
 
-const descriptions: Record<DemoPoolId, { name: string; behaviour: string }> = {
-  honest: { name: "Honest hook", behaviour: "Takes nothing from the swap. The control case." },
-  feeTaker: { name: "Fee taker", behaviour: "Keeps 3% of the output of every swap." },
-  routerOnly: { name: "Router only", behaviour: "Refuses every sender except Uniswap’s UniversalRouter." },
+// `built` is the one-chip summary of how each demo hook was written to behave; the live verdict is read from the chain.
+type Built = { label: string; figure: string; tone: "match" | "loss" | "outline" };
+const descriptions: Record<DemoPoolId, { name: string; behaviour: string; built: Built }> = {
+  honest: {
+    name: "Honest hook", behaviour: "Takes nothing from the swap. The control case.",
+    built: { label: "Clean", figure: "0%", tone: "match" },
+  },
+  feeTaker: {
+    name: "Fee taker", behaviour: "Keeps 3% of the output of every swap.",
+    built: { label: "Costs 3%", figure: "3.00%", tone: "loss" },
+  },
+  routerOnly: {
+    name: "Router only", behaviour: "Refuses every sender except Uniswap’s UniversalRouter.",
+    built: { label: "Router only", figure: "Router only", tone: "outline" },
+  },
   senderDiscriminator: {
     name: "Sender discriminator",
     behaviour: "Keeps 2% of the output unless the swap comes through UniversalRouter.",
+    built: { label: "Sender-dependent", figure: "2.00%", tone: "loss" },
   },
 };
 

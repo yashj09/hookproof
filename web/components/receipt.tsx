@@ -62,6 +62,7 @@ export function ReceiptRow({ label, note, tone, children }: {
 }
 
 // One swap, twice: what the re-run without the hook returns and what was actually received.
+// The cost figure leads, the two bars show it, and the amounts sit beside them.
 export function Comparison({ input, output, amountIn, expected, received, receivedLabel = "Received", receivedNote, costBps, animate, size = "row" }: {
   input: Token;
   output: Token;
@@ -76,33 +77,62 @@ export function Comparison({ input, output, amountIn, expected, received, receiv
 }) {
   const same = costBps !== null && matches(costBps);
   const less = received === null ? null : expected - received;
+  const share = received === null || expected <= 0n ? 0 : Math.min(1, Math.max(0, Number(received * 10_000n / expected) / 10_000));
+  const hero = size === "hero";
   return (
-    <>
-      <dl className="divide-y">
-        <ReceiptRow label="Swapped in"><Amount raw={amountIn} token={input} /></ReceiptRow>
-        <ReceiptRow label="Re-run without the hook"><Amount raw={expected} token={output} /></ReceiptRow>
-        <ReceiptRow label={receivedLabel} note={receivedNote} tone={received === null || costBps === null ? undefined : same ? "match" : "loss"}>
-          {received === null
-            ? <span className="font-sans text-muted-foreground">Every sender was refused</span>
-            : <Amount raw={received} token={output} className={same ? "text-match" : "text-loss"} />}
-        </ReceiptRow>
-      </dl>
-      {received !== null && costBps !== null && (
-        <div className={cn("flex flex-col border-t px-4 sm:px-5", size === "hero" ? "gap-4 py-5" : "gap-3 py-4")}>
-          <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
-            <p className="flex items-baseline gap-3">
-              <Cost bps={costBps} animate={animate} className={cn("reading", size === "hero" ? "text-6xl sm:text-7xl" : "text-3xl")} />
-              <span className="text-sm text-muted-foreground">hook cost</span>
-            </p>
-            <p className="text-sm text-muted-foreground">
-              {same || less === null || less <= 0n
-                ? "Same output as the re-run"
-                : <><Amount raw={less} token={output} className="text-foreground" /> less than the re-run</>}
-            </p>
+    <div className={cn("flex flex-col", hero ? "gap-6 p-5 sm:p-7" : "gap-5 p-4 sm:p-5")}>
+      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
+        <p className="flex flex-col gap-1.5">
+          <span className="eyebrow">Hook cost</span>
+          {costBps === null
+            ? <span className={cn("reading text-muted-foreground", hero ? "text-6xl" : "text-4xl")}>n/a</span>
+            : <Cost bps={costBps} animate={animate} className={cn("reading font-medium", hero ? "text-7xl sm:text-[5.5rem]" : "text-5xl sm:text-6xl")} />}
+        </p>
+        {received !== null && costBps !== null && (
+          <p className={cn("text-sm", same ? "text-match" : "text-loss")}>
+            {same || less === null || less <= 0n
+              ? "Same as the re-run"
+              : <><Amount raw={less} token={output} /> less</>}
+          </p>
+        )}
+      </div>
+
+      <dl className="flex flex-col gap-3.5">
+        <div className="flex flex-col gap-1.5">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-4">
+            <dt className="text-sm text-muted-foreground">Without the hook</dt>
+            <dd className="text-[0.9375rem]"><Amount raw={expected} token={output} /></dd>
           </div>
-          <SplitBar expected={expected} received={received} />
+          <div aria-hidden="true" className={cn("overflow-hidden rounded-full bg-sunken", hero ? "h-3.5" : "h-2.5")}>
+            <div className="grow-x h-full rounded-full bg-rule-strong" />
+          </div>
         </div>
-      )}
-    </>
+        <div className="flex flex-col gap-1.5">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-4">
+            <dt className="text-sm text-muted-foreground">{receivedLabel}</dt>
+            <dd className="text-[0.9375rem]">
+              {received === null
+                ? <span className="text-muted-foreground">Every sender was refused</span>
+                : <Amount raw={received} token={output} className={same ? "text-match" : "text-loss"} />}
+            </dd>
+          </div>
+          <div role="img" aria-label={received === null ? "Nothing received" : `Received ${(share * 100).toFixed(2)}% of the output of the re-run without the hook`}
+            className={cn("flex overflow-hidden rounded-full bg-sunken", hero ? "h-3.5" : "h-2.5")}>
+            {received !== null && (
+              <>
+                <div className={cn("grow-x h-full", same ? "bg-match" : "bg-foreground")}
+                  style={{ width: `${share * 100}%`, "--d": 2 } as React.CSSProperties} />
+                {!same && <div className="pop hatch-loss h-full flex-1" style={{ "--d": 50 } as React.CSSProperties} />}
+              </>
+            )}
+          </div>
+        </div>
+      </dl>
+
+      <p className="text-xs text-muted-foreground">
+        Swapped in <Amount raw={amountIn} token={input} className="text-ink-soft" />
+        {receivedNote && <>, {receivedNote}</>}
+      </p>
+    </div>
   );
 }

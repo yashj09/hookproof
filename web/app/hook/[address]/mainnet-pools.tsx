@@ -1,6 +1,8 @@
 import { Comparison, type Token } from "@/components/receipt";
 import { SenderTable } from "@/components/sender-table";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
+import { Badge } from "@/components/ui/badge";
+import { Tile } from "@/components/visuals";
 import { numberFormat } from "@/lib/format";
 import {
   directionLabel, directionTokens, outcomeLabels, pathGapBps, poolTokens, senderResults, swapCount,
@@ -28,8 +30,8 @@ function Direction({ pool, direction }: { pool: FeedPool; direction: FeedDirecti
   ];
 
   return (
-    <div className="panel min-w-0 overflow-hidden">
-      <h3 className="border-b px-4 py-3 text-base tracking-normal wrap-anywhere sm:px-5">{label}</h3>
+    <Tile glow index={zeroForOne ? 0 : 1} className="flex min-w-0 flex-col">
+      <h3 className="border-b px-4 py-3.5 text-lg font-medium tracking-[-0.02em] wrap-anywhere sm:px-5">{label}</h3>
       {coreOut === null ? (
         <p className="px-4 py-4 text-muted-foreground sm:px-5">The re-run without the hook could not be computed for this direction.</p>
       ) : (
@@ -41,15 +43,15 @@ function Direction({ pool, direction }: { pool: FeedPool; direction: FeedDirecti
           Refusals: <span className="measured wrap-anywhere">{refusalReason}</span>
         </p>
       )}
-      <Accordion type="single" collapsible className="border-t">
+      <Accordion type="single" collapsible className="mt-auto border-t">
         <AccordionItem value="senders">
-          <AccordionTrigger className="px-4 sm:px-5">Show all {total} senders</AccordionTrigger>
+          <AccordionTrigger className="px-4 sm:px-5">All {total} senders</AccordionTrigger>
           <AccordionContent className="pb-0">
             <SenderTable label={`${label}, by sender`} rows={rows} token={output} />
           </AccordionContent>
         </AccordionItem>
       </Accordion>
-    </div>
+    </Tile>
   );
 }
 
@@ -60,11 +62,11 @@ export function MainnetPools({ pools }: { pools: FeedPool[] }) {
         const { poolId, prescreen } = pool;
         return (
           <section id={`pool-${poolId}`} key={poolId} aria-labelledby={`title-${poolId}`} className="flex scroll-mt-6 flex-col gap-4">
-            <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
-              <h2 id={`title-${poolId}`} className="text-2xl wrap-anywhere">{poolTokens(pool).join(" / ")}</h2>
-              <p className="text-sm text-muted-foreground">
-                <span className="measured">{numberFormat.format(swapCount(pool))}</span> swaps in 30 days
-                {prescreen && <>, {outcomeLabels[prescreen.outcome] === "Anyone" ? "open to any sender" : outcomeLabels[prescreen.outcome].toLowerCase()}</>}
+            <div data-reveal="" className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
+              <h2 id={`title-${poolId}`} className="display text-3xl wrap-anywhere sm:text-5xl">{poolTokens(pool).join(" / ")}</h2>
+              <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+                <span><span className="measured text-foreground">{numberFormat.format(swapCount(pool))}</span> swaps in 30 days</span>
+                {prescreen && <Badge variant="outline">{outcomeLabels[prescreen.outcome] === "Anyone" ? "Open to any sender" : outcomeLabels[prescreen.outcome]}</Badge>}
               </p>
             </div>
             {prescreen?.directions.length ? (
